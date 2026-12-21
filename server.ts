@@ -850,6 +850,40 @@ app.get(['/api/torn/db-targets', '/api/db-targets'], (req, res) => {
   return res.json({ targets, totalCount: targets.length });
 });
 
+// File path for persistent user cloud backup (bookmarks, tags, notes, history, alerts)
+const USER_BACKUP_PATH = path.join(DATA_DIR, 'user_backup.json');
+
+app.get(['/api/torn/user-backup', '/api/user-backup'], (req, res) => {
+  try {
+    if (fs.existsSync(USER_BACKUP_PATH)) {
+      const raw = fs.readFileSync(USER_BACKUP_PATH, 'utf-8');
+      const data = JSON.parse(raw);
+      return res.json({ ok: true, data });
+    }
+    return res.json({ ok: true, data: null });
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message || 'Failed to read user backup' });
+  }
+});
+
+app.post(['/api/torn/user-backup', '/api/user-backup'], (req, res) => {
+  try {
+    const payload = req.body;
+    if (!payload || typeof payload !== 'object') {
+      return res.status(400).json({ ok: false, error: 'Invalid backup payload' });
+    }
+    const cleanBackup = {
+      ...payload,
+      updatedAt: Date.now(),
+    };
+    fs.writeFileSync(USER_BACKUP_PATH, JSON.stringify(cleanBackup, null, 2), 'utf-8');
+    return res.json({ ok: true, message: 'Backup successfully saved to server storage', updatedAt: cleanBackup.updatedAt });
+  } catch (err: any) {
+    return res.status(500).json({ ok: false, error: err.message || 'Failed to save user backup' });
+  }
+});
+
+
 // API Endpoint to get Crawler Status
 app.get(['/api/torn/crawler-status', '/api/crawler-status', '/api/crawler/status'], (req, res) => {
   const reqKey = (req.query.key as string) || (req.headers['x-torn-key'] as string);
@@ -1035,41 +1069,129 @@ app.post(['/api/torn/crawler-scan-now', '/api/crawler-scan-now'], async (req, re
   });
 });
 
-// Proxy endpoint for Torn API User Profile
+// Proxy endpoint for Torn API User Profile (with optional live bars/cooldowns/travel & graceful fallback)
 app.get(['/api/torn/user', '/api/user'], async (req, res) => {
   try {
     const apiKey = (req.query.key as string) || (req.headers['x-torn-key'] as string);
     const userId = (req.query.id as string) || '';
+    const force = req.query.force === '1';
 
     if (!apiKey) {
       return res.status(400).json({ error: 'Torn API Key is required' });
     }
 
     const cacheKey = `user_${userId || 'self'}_${apiKey}`;
-    const cached = getCached(cacheKey);
-    if (cached) {
-      return res.json(cached);
+    if (!force) {
+      const cached = getCached(cacheKey);
+      if (cached) {
+        return res.json(cached);
+      }
     }
 
-    const endpoint = userId
-      ? `https://api.torn.com/user/${userId}?selections=profile,personalstats,crimes,workstats&key=${apiKey}`
-      : `https://api.torn.com/user/?selections=profile,battlestats,personalstats,workstats&key=${apiKey}`;
-
-    const result = await fetchTornApi(endpoint);
-
-    if (!result.ok || !result.data) {
-      const isNotFound = result.code === 6 || (result.error && result.error.includes('No user found'));
-      const friendlyMsg = isNotFound
-        ? 'User ID not found in Torn City. Please verify the User ID and try again.'
-        : (result.error || 'Torn API Error');
-      return res.status(result.status || 400).json({ error: friendlyMsg, code: result.code });
+    if (userId) {
+      const endpoint = `https://api.torn.com/user/${userId}?selections=profile,personalstats,crimes,workstats&key=${apiKey}`;
+      const result = await fetchTornApi(endpoint);
+      if (!result.ok || !result.data) {
+        const isNotFound = result.code === 6 || (result.error && result.error.includes('No user found'));
+        const friendlyMsg = isNotFound
+          ? 'User ID not found in Torn City. Please verify the User ID and try again.'
+          : (result.error || 'Torn API Error');
+        return res.status(result.status || 400).json({ error: friendlyMsg, code: result.code });
+      }
+      setCache(cacheKey, result.data);
+      return res.json(result.data);
     }
 
-    setCache(cacheKey, result.data);
-    return res.json(result.data);
+    // For self profile: request live bars, cooldowns, and travel alongside core profile/stats
+    const fullEndpoint = `https://api.torn.com/user/?selections=profile,battlestats,personalstats,workstats,bars,cooldowns,travel&key=${apiKey}`;
+    const fullResult = await fetchTornApi(fullEndpoint);
+
+    if (fullResult.ok && fullResult.data) {
+      const payload = { ...fullResult.data, _telemetryRestricted: false, _fetchedAt: Date.now() };
+      setCache(cacheKey, payload);
+      return res.json(payload);
+    }
+
+    // Fallback for keys whose access level doesn't allow bars/cooldowns/travel (Torn error code 16)
+    if (fullResult.code === 16) {
+      const basicEndpoint = `https://api.torn.com/user/?selections=profile,battlestats,personalstats,workstats&key=${apiKey}`;
+      const basicResult = await fetchTornApi(basicEndpoint);
+      if (!basicResult.ok || !basicResult.data) {
+        return res.status(basicResult.status || 400).json({ error: basicResult.error || 'Torn API Error', code: basicResult.code });
+      }
+      const payload = { ...basicResult.data, _telemetryRestricted: true, _fetchedAt: Date.now() };
+      setCache(cacheKey, payload);
+      return res.json(payload);
+    }
+
+    return res.status(fullResult.status || 400).json({ error: fullResult.error || 'Torn API Error', code: fullResult.code });
   } catch (err: any) {
     console.error('Torn User API Error:', err);
     return res.status(500).json({ error: err.message || 'Failed to query Torn API' });
+  }
+});
+
+// Proxy endpoint for authenticated user's recent Torn attacks log
+app.get(['/api/torn/attacks', '/api/attacks'], async (req, res) => {
+  try {
+    const apiKey = (req.query.key as string) || (req.headers['x-torn-key'] as string);
+    const force = req.query.force === '1';
+
+    if (!apiKey) {
+      return res.status(400).json({ error: 'Torn API Key is required' });
+    }
+
+    const cacheKey = `attacks_${apiKey}`;
+    if (!force) {
+      const cached = apiCache.get(cacheKey);
+      if (cached && Date.now() - cached.timestamp < 30_000) {
+        return res.json(cached.data);
+      }
+    }
+
+    const endpoint = `https://api.torn.com/user/?selections=attacks&key=${apiKey}`;
+    const result = await fetchTornApi(endpoint);
+    if (!result.ok || !result.data) {
+      return res.status(result.status || 400).json({ error: result.error || 'Failed to fetch Torn attack log', code: result.code });
+    }
+
+    apiCache.set(cacheKey, { data: result.data, timestamp: Date.now() });
+    return res.json(result.data);
+  } catch (err: any) {
+    console.error('Torn Attacks API Error:', err);
+    return res.status(500).json({ error: err.message || 'Failed to query Torn attacks' });
+  }
+});
+
+// Proxy endpoint for live faction chain status
+app.get(['/api/torn/faction-chain', '/api/faction-chain'], async (req, res) => {
+  try {
+    const apiKey = (req.query.key as string) || (req.headers['x-torn-key'] as string);
+    const force = req.query.force === '1';
+
+    if (!apiKey) {
+      return res.status(400).json({ error: 'Torn API Key is required' });
+    }
+
+    const cacheKey = `faction_chain_${apiKey}`;
+    if (!force) {
+      const cached = apiCache.get(cacheKey);
+      if (cached && Date.now() - cached.timestamp < 15_000) {
+        return res.json(cached.data);
+      }
+    }
+
+    const endpoint = `https://api.torn.com/faction/?selections=chain&key=${apiKey}`;
+    const result = await fetchTornApi(endpoint);
+    if (!result.ok || !result.data) {
+      return res.status(result.status || 400).json({ error: result.error || 'Failed to fetch live faction chain', code: result.code });
+    }
+
+    apiCache.set(cacheKey, { data: result.data, timestamp: Date.now() });
+    return res.json(result.data);
+  } catch (err: any) {
+    console.error('Torn Faction Chain API Error:', err);
+    return res.status(500).json({ error: err.message || 'Failed to query faction chain' });
   }
 });
 

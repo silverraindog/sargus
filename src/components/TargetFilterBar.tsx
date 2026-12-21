@@ -1,5 +1,5 @@
-import React from 'react';
-import { Search, Filter, ArrowUpDown, LayoutGrid, List, Clock, SlidersHorizontal, RefreshCw, Cpu } from 'lucide-react';
+import React, { useState } from 'react';
+import { Search, Filter, ArrowUpDown, LayoutGrid, List, Clock, SlidersHorizontal, RefreshCw, Cpu, Share2, Copy, Check, Zap } from 'lucide-react';
 import { DifficultyLevel, FilterOptions } from '../types/torn';
 
 interface TargetFilterBarProps {
@@ -14,6 +14,10 @@ interface TargetFilterBarProps {
   isScanningLive?: boolean;
   onExportCsv?: () => void;
   onExportJson?: () => void;
+  onCopyDiscord?: () => void;
+  onCopyBBCode?: () => void;
+  onToggleChainSaversOnly?: () => void;
+  isChainSaversOnly?: boolean;
 }
 
 export const TargetFilterBar: React.FC<TargetFilterBarProps> = ({
@@ -28,7 +32,25 @@ export const TargetFilterBar: React.FC<TargetFilterBarProps> = ({
   isScanningLive,
   onExportCsv,
   onExportJson,
+  onCopyDiscord,
+  onCopyBBCode,
+  onToggleChainSaversOnly,
+  isChainSaversOnly = false,
 }) => {
+  const [copiedType, setCopiedType] = useState<string | null>(null);
+
+  const handleCopyDiscord = () => {
+    onCopyDiscord?.();
+    setCopiedType('discord');
+    setTimeout(() => setCopiedType(null), 2500);
+  };
+
+  const handleCopyBBCode = () => {
+    onCopyBBCode?.();
+    setCopiedType('bbcode');
+    setTimeout(() => setCopiedType(null), 2500);
+  };
+
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 mb-6 shadow-lg space-y-4 text-slate-100">
       {/* Search & Main Controls */}
@@ -46,7 +68,22 @@ export const TargetFilterBar: React.FC<TargetFilterBarProps> = ({
         </div>
 
         {/* View Toggle & Count Indicator */}
-        <div className="flex items-center justify-between lg:justify-end gap-3 shrink-0">
+        <div className="flex items-center justify-between lg:justify-end gap-2.5 shrink-0 flex-wrap">
+          {onToggleChainSaversOnly && (
+            <button
+              onClick={onToggleChainSaversOnly}
+              className={`px-3 py-1.5 rounded-lg font-mono font-bold text-xs flex items-center gap-1.5 border transition-all ${
+                isChainSaversOnly
+                  ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-md shadow-amber-950/50'
+                  : 'bg-slate-950 hover:bg-slate-800 text-amber-300 border-amber-500/40'
+              }`}
+              title="Show only targets ready to hit right now in Torn City"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>{isChainSaversOnly ? 'Chain Savers (Active)' : 'Chain Savers Only'}</span>
+            </button>
+          )}
+
           {onScanMoreLive && (
             <button
               onClick={onScanMoreLive}
@@ -61,14 +98,34 @@ export const TargetFilterBar: React.FC<TargetFilterBarProps> = ({
 
           <div className="text-xs text-slate-400 font-mono">
             Showing <span className="text-white font-bold">{filteredCount}</span> of{' '}
-            <span className="text-slate-500">{totalCount}</span> targets
+            <span className="text-slate-500">{totalCount}</span>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1">
+            {onCopyDiscord && (
+              <button
+                onClick={handleCopyDiscord}
+                className="px-2 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-indigo-300 rounded-lg text-xs font-mono transition-colors flex items-center gap-1"
+                title="Copy formatted targets for Discord"
+              >
+                {copiedType === 'discord' ? <Check className="w-3 h-3 text-emerald-400" /> : <Share2 className="w-3 h-3" />}
+                <span>{copiedType === 'discord' ? 'Copied' : 'Discord'}</span>
+              </button>
+            )}
+            {onCopyBBCode && (
+              <button
+                onClick={handleCopyBBCode}
+                className="px-2 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-amber-300 rounded-lg text-xs font-mono transition-colors flex items-center gap-1"
+                title="Copy BBCode table for Torn Faction Forums"
+              >
+                {copiedType === 'bbcode' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                <span>{copiedType === 'bbcode' ? 'Copied' : 'BBCode'}</span>
+              </button>
+            )}
             {onExportCsv && (
               <button
                 onClick={onExportCsv}
-                className="px-2.5 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 rounded-lg text-xs font-mono transition-colors"
+                className="px-2 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 rounded-lg text-xs font-mono transition-colors"
                 title="Export filtered targets to CSV"
               >
                 CSV
@@ -77,7 +134,7 @@ export const TargetFilterBar: React.FC<TargetFilterBarProps> = ({
             {onExportJson && (
               <button
                 onClick={onExportJson}
-                className="px-2.5 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 rounded-lg text-xs font-mono transition-colors"
+                className="px-2 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 rounded-lg text-xs font-mono transition-colors"
                 title="Export filtered targets to JSON"
               >
                 JSON

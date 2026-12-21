@@ -1,5 +1,5 @@
 import React from 'react';
-import { Shield, Key, Crosshair, Bookmark, Search, History, Globe } from 'lucide-react';
+import { Shield, Key, Crosshair, Bookmark, Search, History, Globe, Timer, Cloud, Keyboard } from 'lucide-react';
 import { PlayerProfile, BattleStats } from '../types/torn';
 import { formatStatNumber } from '../utils/ffscouter';
 import { AutoRefreshDropdown } from './AutoRefreshDropdown';
@@ -13,11 +13,17 @@ interface HeaderProps {
   setActiveTab: (tab: 'targets' | 'scanner' | 'bookmarks' | 'history' | 'abroad') => void;
   bookmarkCount: number;
   historyCount: number;
+  unreadAbroadAlertCount?: number;
   autoRefreshInterval: number;
   onAutoRefreshIntervalChange: (seconds: number) => void;
   onManualRefresh: () => Promise<void> | void;
   isRefreshing?: boolean;
   lastRefreshedAt?: number;
+  onOpenChainTimer?: () => void;
+  chainCount?: number;
+  isChainTimerOpen?: boolean;
+  onOpenBackupModal?: () => void;
+  onOpenShortcutsModal?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -29,11 +35,17 @@ export const Header: React.FC<HeaderProps> = ({
   setActiveTab,
   bookmarkCount,
   historyCount,
+  unreadAbroadAlertCount = 0,
   autoRefreshInterval,
   onAutoRefreshIntervalChange,
   onManualRefresh,
   isRefreshing = false,
   lastRefreshedAt = 0,
+  onOpenChainTimer,
+  chainCount = 0,
+  isChainTimerOpen = false,
+  onOpenBackupModal,
+  onOpenShortcutsModal,
 }) => {
   return (
     <header className="border-b border-slate-800 bg-slate-950/90 backdrop-blur-md sticky top-0 z-40 w-full">
@@ -79,7 +91,7 @@ export const Header: React.FC<HeaderProps> = ({
 
           <button
             onClick={() => setActiveTab('abroad')}
-            className={`px-3 py-1.5 rounded-md transition-colors flex items-center gap-2 whitespace-nowrap ${
+            className={`px-3 py-1.5 rounded-md transition-colors flex items-center gap-2 whitespace-nowrap relative ${
               activeTab === 'abroad'
                 ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/30'
                 : 'text-slate-400 hover:text-white hover:bg-slate-900'
@@ -87,6 +99,11 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <Globe className="w-4 h-4 text-indigo-400" />
             <span>Items Abroad</span>
+            {unreadAbroadAlertCount > 0 && (
+              <span className="ml-0.5 px-1.5 py-0.2 text-[10px] font-mono bg-amber-500 text-slate-950 font-bold rounded-full animate-pulse">
+                {unreadAbroadAlertCount}
+              </span>
+            )}
           </button>
 
           <button
@@ -125,7 +142,51 @@ export const Header: React.FC<HeaderProps> = ({
         </nav>
 
         {/* Zone 3: Player Info, Auto Refresh & API Key Status */}
-        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          {/* Live Chain Timer Toggle */}
+          {onOpenChainTimer && (
+            <button
+              onClick={onOpenChainTimer}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono font-bold transition-all flex items-center gap-1.5 ${
+                isChainTimerOpen || chainCount > 0
+                  ? 'bg-red-500/15 hover:bg-red-500/25 border-red-500/50 text-red-300 shadow-md shadow-red-950/40'
+                  : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+              }`}
+              title="Toggle Live 5-minute Chain Timer & Target Savers"
+            >
+              <Timer className="w-3.5 h-3.5 text-red-400" />
+              <span className="hidden sm:inline">CHAIN</span>
+              {chainCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded bg-red-600 text-white text-[10px]">
+                  {chainCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          {/* Cloud Backup & Sync Trigger */}
+          {onOpenBackupModal && (
+            <button
+              onClick={onOpenBackupModal}
+              className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-indigo-500/50 text-slate-300 hover:text-indigo-300 transition-colors"
+              title="Backup, cloud sync, and export/import data (B)"
+            >
+              <Cloud className="w-4 h-4 text-indigo-400" />
+            </button>
+          )}
+
+          {/* Keyboard Shortcuts Legend */}
+          {onOpenShortcutsModal && (
+            <button
+              onClick={onOpenShortcutsModal}
+              className="hidden sm:inline-flex p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-amber-500/50 text-slate-400 hover:text-amber-300 transition-colors"
+              title="Keyboard shortcuts (?)"
+              aria-label="Keyboard shortcuts"
+            >
+              <Keyboard className="w-4 h-4" />
+            </button>
+          )}
+
           {/* Auto Refresh Dropdown */}
           <AutoRefreshDropdown
             interval={autoRefreshInterval}
@@ -177,7 +238,7 @@ export const Header: React.FC<HeaderProps> = ({
         {([
           { id: 'targets', label: 'Targets', icon: Search },
           { id: 'scanner', label: 'Faction', icon: Shield },
-          { id: 'abroad', label: 'Items Abroad', icon: Globe },
+          { id: 'abroad', label: 'Items Abroad', icon: Globe, count: unreadAbroadAlertCount },
           { id: 'bookmarks', label: 'Saved', icon: Bookmark, count: bookmarkCount },
           { id: 'history', label: 'History', icon: History, count: historyCount },
         ] as const).map((tab) => {

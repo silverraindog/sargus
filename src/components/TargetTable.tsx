@@ -1,13 +1,15 @@
 import React from 'react';
-import { ExternalLink, Swords, Bookmark, Copy, Check, Info, AlertTriangle, ShieldCheck, MapPin } from 'lucide-react';
+import { ExternalLink, Swords, Bookmark, Copy, Check, AlertTriangle, DollarSign, Zap, ShieldAlert } from 'lucide-react';
 import { InactiveTarget } from '../types/torn';
 import { formatStatNumber, getDifficultyBadgeStyle, getCountryFlag } from '../utils/ffscouter';
+import { calculateEstimatedMug, getHospitalStatus } from '../utils/combatScouting';
 
 interface TargetTableProps {
   targets: InactiveTarget[];
   onSelectTarget: (target: InactiveTarget) => void;
   onToggleBookmark: (targetId: number) => void;
   onMarkAttacked: (targetId: number) => void;
+  targetRecordsMap?: Record<number, { wins: number; losses: number; total: number; lastResult?: string }>;
 }
 
 export const TargetTable: React.FC<TargetTableProps> = ({
@@ -15,6 +17,7 @@ export const TargetTable: React.FC<TargetTableProps> = ({
   onSelectTarget,
   onToggleBookmark,
   onMarkAttacked,
+  targetRecordsMap,
 }) => {
   const [copiedId, setCopiedId] = React.useState<number | null>(null);
 
@@ -60,6 +63,8 @@ export const TargetTable: React.FC<TargetTableProps> = ({
               const country = target.country || 'Torn';
               const flag = getCountryFlag(country);
               const isAbroad = target.status.state === 'Abroad' || country.toLowerCase() !== 'torn';
+              const hosp = getHospitalStatus(target);
+              const mug = calculateEstimatedMug(target);
 
               return (
                 <tr
@@ -101,9 +106,35 @@ export const TargetTable: React.FC<TargetTableProps> = ({
                             <ExternalLink className="w-3 h-3" />
                           </a>
                         </div>
-                        <div className="text-[11px] text-slate-500">
-                          ID: <span className="text-slate-400">{target.player_id}</span> · Age:{' '}
-                          <span className="text-slate-400">{target.age}d</span>
+                        <div className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap">
+                          <span>ID: {target.player_id}</span>
+                          <span>· Age: {target.age}d</span>
+                          <span className="text-emerald-400 font-bold inline-flex items-center gap-0.5">
+                            <DollarSign className="w-3 h-3 text-emerald-400" />
+                            Mug: {mug.label}
+                          </span>
+                          {(() => {
+                            const rec = targetRecordsMap?.[target.player_id];
+                            if (!rec || rec.total <= 0) return null;
+                            const isRisky = rec.losses > rec.wins || rec.losses >= 2;
+                            return (
+                              <span
+                                className={`px-1.5 py-0.2 rounded text-[10px] font-bold border inline-flex items-center gap-0.5 ${
+                                  isRisky
+                                    ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                }`}
+                                title={
+                                  isRisky
+                                    ? `Risky target: ${rec.wins}W-${rec.losses}L recorded`
+                                    : `Attack record: ${rec.wins}W-${rec.losses}L`
+                                }
+                              >
+                                {isRisky && <ShieldAlert className="w-2.5 h-2.5" />}
+                                {rec.wins}W-{rec.losses}L{isRisky ? ' Risky' : ''}
+                              </span>
+                            );
+                          })()}
                         </div>
                       </div>
                     </div>
@@ -114,9 +145,19 @@ export const TargetTable: React.FC<TargetTableProps> = ({
                     <div className="space-y-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {isHospital && (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-950/80 text-rose-400 border border-rose-800/80">
-                            HOSPITAL
-                          </span>
+                          <div className="flex items-center gap-1">
+                            <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-950/80 text-rose-400 border border-rose-800/80">
+                              HOSPITAL
+                            </span>
+                            <span className="text-[10px] font-mono text-rose-300">
+                              {hosp.formatted}
+                            </span>
+                            {hosp.readySoon && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 inline-flex items-center gap-0.5 animate-pulse">
+                                <Zap className="w-2.5 h-2.5" /> Ready Soon
+                              </span>
+                            )}
+                          </div>
                         )}
                         {isJail && (
                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-950/80 text-amber-400 border border-amber-800/80">

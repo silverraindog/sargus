@@ -1,7 +1,8 @@
 import React from 'react';
-import { ExternalLink, Swords, Bookmark, Copy, Check, ShieldAlert, Award, Clock } from 'lucide-react';
+import { ExternalLink, Swords, Bookmark, Copy, Check, ShieldAlert, Award, Clock, DollarSign, Zap } from 'lucide-react';
 import { InactiveTarget } from '../types/torn';
 import { formatStatNumber, getDifficultyBadgeStyle, getCountryFlag } from '../utils/ffscouter';
+import { calculateEstimatedMug, getHospitalStatus } from '../utils/combatScouting';
 
 interface TargetGridProps {
   targets: InactiveTarget[];
@@ -33,6 +34,8 @@ export const TargetGrid: React.FC<TargetGridProps> = ({
         const country = target.country || 'Torn';
         const flag = getCountryFlag(country);
         const isAbroad = target.status.state === 'Abroad' || country.toLowerCase() !== 'torn';
+        const hosp = getHospitalStatus(target);
+        const mug = calculateEstimatedMug(target);
 
         return (
           <div
@@ -99,8 +102,15 @@ export const TargetGrid: React.FC<TargetGridProps> = ({
                   <span className="font-bold text-amber-400">{target.daysOffline} days</span>
                 </div>
 
-                <div className={`px-2.5 py-0.5 rounded text-[10px] font-mono font-bold border ${diffStyle.badgeBg}`}>
-                  {target.ffScouter.difficultyLabel}
+                <div className="flex items-center gap-1.5">
+                  {hosp.isHospital && (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-rose-950 text-rose-300 border border-rose-800">
+                      {hosp.formatted}
+                    </span>
+                  )}
+                  <div className={`px-2.5 py-0.5 rounded text-[10px] font-mono font-bold border ${diffStyle.badgeBg}`}>
+                    {target.ffScouter.difficultyLabel}
+                  </div>
                 </div>
               </div>
 
@@ -113,12 +123,15 @@ export const TargetGrid: React.FC<TargetGridProps> = ({
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-slate-500">Confidence:</span>
-                  <span className="text-slate-300 font-semibold">{target.ffScouter.confidence}</span>
+                  <span className="text-slate-500">Mug Potential:</span>
+                  <span className="text-emerald-400 font-bold flex items-center gap-0.5">
+                    <DollarSign className="w-3 h-3 text-emerald-400" />
+                    {mug.label}
+                  </span>
                 </div>
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-slate-500">Xanax Taken:</span>
-                  <span className="text-slate-300 font-mono">{ps.xantaken || 0}</span>
+                  <span className="text-slate-500">Confidence:</span>
+                  <span className="text-slate-300 font-semibold">{target.ffScouter.confidence}</span>
                 </div>
                 {target.faction && (
                   <div className="flex items-center justify-between text-[11px]">

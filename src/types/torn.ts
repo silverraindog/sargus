@@ -8,6 +8,54 @@ export interface BattleStats {
   total: number;
 }
 
+export interface LiveBar {
+  current: number;
+  maximum: number;
+  increment: number;
+  interval: number;
+  ticktime: number;
+  fulltime: number;
+}
+
+export interface PlayerBars {
+  energy?: LiveBar;
+  nerve?: LiveBar;
+  happy?: LiveBar;
+  life?: LiveBar;
+  chain?: {
+    current: number;
+    maximum: number;
+    timeout: number;
+    modifier: number;
+    cooldown: number;
+  };
+}
+
+export interface PlayerCooldowns {
+  drug: number; // seconds remaining
+  medical: number; // seconds remaining
+  booster: number; // seconds remaining
+}
+
+export interface PlayerTravel {
+  destination: string;
+  timestamp: number; // arrival unix seconds
+  departed: number; // departure unix seconds
+  time_left: number; // seconds remaining
+  method?: string;
+}
+
+export interface FactionChainInfo {
+  current: number;
+  max: number;
+  timeout: number; // seconds left
+  modifier: number;
+  cooldown: number; // seconds left if in cooldown
+  start?: number;
+  end?: number;
+  fetchedAt: number; // client unix ms
+}
+
 export interface PlayerProfile {
   player_id: number;
   name: string;
@@ -55,6 +103,12 @@ export interface PlayerProfile {
   current_xp?: number;
   next_level_xp?: number;
   xp_required?: number;
+  // Live telemetry fields (when Limited Access API key provides them)
+  bars?: PlayerBars;
+  cooldowns?: PlayerCooldowns;
+  travel?: PlayerTravel;
+  telemetryUpdatedAt?: number;
+  telemetryRestricted?: boolean;
 }
 
 export interface FFScouterEstimate {
@@ -102,6 +156,24 @@ export interface AttackHistoryItem {
   timestamp: number;
   result?: 'SUCCESS' | 'FAILURE' | 'PENDING';
   lootProfit?: number;
+  respectEarned?: number;
+  muggedCash?: number;
+  resultDetail?: string;
+  tornAttackCode?: string;
+  syncedFromApi?: boolean;
+}
+
+export interface GenericAlertToast {
+  id: string;
+  title: string;
+  subtitle: string;
+  detail: string;
+  badge: string;
+  tone: 'emerald' | 'amber' | 'rose' | 'indigo';
+  actionLabel?: string;
+  itemKey?: string;
+  targetId?: number;
+  timestamp: number;
 }
 
 export interface HourlyStockPoint {
@@ -184,6 +256,34 @@ export interface AbroadStockResponse {
   };
 }
 
+export interface AbroadAlertRule {
+  id: string;
+  itemName: string;
+  itemId?: number;
+  countryCode: string; // 'all' or specific country code like 'sou', 'jap'
+  countryName: string;
+  operator: 'gt' | 'gte'; // '>' or '>='
+  threshold: number;
+  enabled: boolean;
+  soundEnabled: boolean;
+  createdAt: number;
+  lastTriggeredAt?: number;
+  lastTriggeredStock?: number;
+}
+
+export interface AbroadAlertEvent {
+  id: string;
+  ruleId: string;
+  itemKey: string;
+  itemName: string;
+  country: string;
+  countryFlag: string;
+  stock: number;
+  threshold: number;
+  timestamp: number;
+  read: boolean;
+}
+
 export interface FilterOptions {
   minDaysOffline: number; // 30 = 1 month
   minLevel: number;
@@ -197,3 +297,55 @@ export interface FilterOptions {
   sortOrder: 'asc' | 'desc';
   sourceCategory: 'ALL' | 'INACTIVE_FACTIONS' | 'STARTER_TARGETS' | 'CUSTOM_SCAN';
 }
+
+export type FlightSpeedMode = 'standard' | 'airstrip' | 'wlt';
+
+export interface TravelPlannerConfig {
+  capacity: number; // default 19 (Large Suitcase)
+  flightSpeedMode: FlightSpeedMode;
+  customCapacity?: number;
+}
+
+export interface TravelRunAnalysis {
+  oneWayMinutes: number;
+  roundTripMinutes: number;
+  roundTripFormatted: string;
+  capacity: number;
+  buyableUnits: number;
+  tripProfit: number;
+  profitPerHour: number;
+  totalTripCost: number;
+  stockSafetyScore: 'High Risk' | 'Moderate' | 'Safe' | 'Out of Stock';
+}
+
+export interface RestockPrediction {
+  averageIntervalHours: number | null;
+  averageBatchSize: number | null;
+  restockCount: number;
+  lastRestockedAgo: string;
+  predictedNextRestockText: string;
+  isOverdue: boolean;
+  confidence: 'High' | 'Medium' | 'Low' | 'Insufficient Data';
+}
+
+export interface ChainState {
+  count: number;
+  secondsRemaining: number;
+  isRunning: boolean;
+  audioAlertsEnabled: boolean;
+  lastHitAt?: number;
+}
+
+export interface UserBackupData {
+  version: number;
+  timestamp: number;
+  apiKey?: string;
+  bookmarks: number[];
+  tags: Record<number, 'High Value' | 'Easy Respect' | 'Farm' | 'Caution'>;
+  notes: Record<number, string>;
+  attackHistory: AttackHistoryItem[];
+  abroadAlertRules: AbroadAlertRule[];
+  chainState?: Partial<ChainState>;
+  travelConfig?: Partial<TravelPlannerConfig>;
+}
+

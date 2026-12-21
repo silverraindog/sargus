@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Header } from './components/Header';
 import { KeyModal } from './components/KeyModal';
 import { PlayerProfileCard } from './components/PlayerProfileCard';
@@ -17,12 +17,43 @@ import { AttackHistoryTab } from './components/AttackHistoryTab';
 import { AutoCrawlerWidget } from './components/AutoCrawlerWidget';
 import { TargetDifficultyChart } from './components/TargetDifficultyChart';
 import { AbroadStockTab } from './components/AbroadStockTab';
+import { AbroadAlertToastContainer, GenericAlertToastContainer } from './components/AbroadAlertToast';
+import { ChainTimerWidget } from './components/ChainTimerWidget';
+import { BackupModal } from './components/BackupModal';
+import { formatBBCodeShare, formatDiscordShare } from './utils/combatScouting';
 
-import { AttackHistoryItem, BattleStats, FilterOptions, InactiveTarget, PlayerProfile } from './types/torn';
-import { clearStoredApiKey, fetchSelfProfile, getStoredApiKey, loadInitialTargets, setStoredApiKey } from './services/tornApi';
+import {
+  AbroadAlertEvent,
+  AbroadAlertRule,
+  AbroadItem,
+  AbroadStockResponse,
+  AttackHistoryItem,
+  BattleStats,
+  FilterOptions,
+  GenericAlertToast,
+  InactiveTarget,
+  PlayerProfile,
+  UserBackupData,
+} from './types/torn';
+import {
+  clearStoredApiKey,
+  fetchRecentAttacks,
+  fetchSelfProfile,
+  getStoredApiKey,
+  loadInitialTargets,
+  refreshTargetProfile,
+  setStoredApiKey,
+} from './services/tornApi';
 import { calculateDaysOffline, calculateFFScouterEstimate, extractTargetCountry } from './utils/ffscouter';
 import { safeFetchJson } from './utils/apiClient';
-import { Key, ShieldAlert } from 'lucide-react';
+import {
+  DEFAULT_STARTER_ALERT_RULES,
+  doesRuleMatchItem,
+  meetsThreshold,
+  playStockAlertChime,
+  sendBrowserStockNotification,
+} from './utils/abroadNotifications';
+import { Key, Keyboard, X } from 'lucide-react';
 
 const BOOKMARKS_STORAGE_KEY = 'torn_scouter_bookmarks';
 const NOTES_STORAGE_KEY = 'torn_scouter_notes';
@@ -30,6 +61,10 @@ const TAGS_STORAGE_KEY = 'torn_scouter_tags';
 const HISTORY_STORAGE_KEY = 'sargus_attack_history';
 const ARCHIVE_STORAGE_KEY = 'sargus_archived_attack_history';
 const AUTO_REFRESH_STORAGE_KEY = 'sargus_auto_refresh_sec';
+const ABROAD_ALERT_RULES_KEY = 'sargus_abroad_alert_rules';
+const ABROAD_ALERT_EVENTS_KEY = 'sargus_abroad_alert_events';
+const PLAYER_ALERTS_KEY = 'sargus_player_alerts';
+const HOSP_WATCH_IDS_KEY = 'sargus_hosp_watch_ids';
 
 export default function App() {
   const [apiKey, setApiKey] = useState<string>(getStoredApiKey());
@@ -129,6 +164,336 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<'targets' | 'scanner' | 'bookmarks' | 'history' | 'abroad'>('targets');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
+
+  // Global Abroad Stock & Browser Notification Alert Monitor
+  const [abroadStockData, setAbroadStockData] = useState<AbroadStockResponse | null>(null);
+  const [abroadLoading, setAbroadLoading] = useState<boolean>(true);
+  const [abroadSyncing, setAbroadSyncing] = useState<boolean>(false);
+  const [abroadError, setAbroadError] = useState<string | null>(null);
+  const [focusedAbroadItemKey, setFocusedAbroadItemKey] = useState<string | null>(null);
+  const [alertToasts, setAlertToasts] = useState<AbroadAlertEvent[]>([]);
+
+  const handleDismissAlertToast = useCallback((id: string) => {
+    setAlertToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const handleInspectAlertToast = useCallback((toast: AbroadAlertEvent) => {
+    setFocusedAbroadItemKey(toast.itemKey);
+    setActiveTab('abroad');
+    setAlertToasts((prev) => prev.filter((t) => t.id !== toast.id));
+  }, []);
+
+  const handlePushAlertToasts = useCallback((incoming: AbroadAlertEvent[]) => {
+    setAlertToasts((prev) => {
+      const merged = [...incoming, ...prev.filter((p) => !incoming.some((i) => i.itemKey === p.itemKey))];
+      return merged.slice(0, 3);
+    });
+  }, []);
+
+  const [abroadAlertRules, setAbroadAlertRules] = useState<AbroadAlertRule[]>(() => {
+    try {
+      const saved = localStorage.getItem(ABROAD_ALERT_RULES_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_STARTER_ALERT_RULES.map((r) => ({ ...r, createdAt: Date.now() }));
+  });
+
+  // Live Chain Timer Widget State
+  const [isChainTimerOpen, setIsChainTimerOpen] = useState<boolean>(false);
+  const [chainCount, setChainCount] = useState<number>(0);
+
+  // Storage & Cloud Backup Modal State
+  const [isBackupModalOpen, setIsBackupModalOpen] = useState<boolean>(false);
+
+  // Keyboard Shortcuts Legend Modal State
+  const [isShortcutsModalOpen, setIsShortcutsModalOpen] = useState<boolean>(false);
+
+  // Quick Filter for Chain Savers (In Torn & Okay)
+  const [isChainSaversOnly, setIsChainSaversOnly] = useState<boolean>(false);
+
+  // Player Telemetry Alerts (Energy Full / Xanax Ready)
+  const [playerAlerts, setPlayerAlerts] = useState<{ energyFull: boolean; xanaxReady: boolean }>(() => {
+    try {
+      const saved = localStorage.getItem(PLAYER_ALERTS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return { energyFull: Boolean(parsed.energyFull), xanaxReady: Boolean(parsed.xanaxReady) };
+      }
+    } catch {
+      // ignore
+    }
+    return { energyFull: false, xanaxReady: false };
+  });
+
+  // Per-target Hospital Release Watch IDs
+  const [hospWatchIds, setHospWatchIds] = useState<number[]>(() => {
+    try {
+      const saved = localStorage.getItem(HOSP_WATCH_IDS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  // Generic animated toast stack (Energy Full, Xanax Ready, Hospital Release)
+  const [genericToasts, setGenericToasts] = useState<GenericAlertToast[]>([]);
+
+  // Torn API Attack Log Sync state
+  const [isSyncingAttacks, setIsSyncingAttacks] = useState<boolean>(false);
+  const [attackSyncError, setAttackSyncError] = useState<string | null>(null);
+  const [attackSyncSuccess, setAttackSyncSuccess] = useState<string | null>(null);
+
+  // Saved Hits live status refresh state
+  const [isRefreshingSaved, setIsRefreshingSaved] = useState<boolean>(false);
+
+  const prevEnergyFullRef = useRef<boolean | null>(null);
+  const prevDrugReadyRef = useRef<boolean | null>(null);
+  const firedHospReleaseRef = useRef<Record<number, number>>({});
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PLAYER_ALERTS_KEY, JSON.stringify(playerAlerts));
+    } catch {
+      // ignore
+    }
+  }, [playerAlerts]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(HOSP_WATCH_IDS_KEY, JSON.stringify(hospWatchIds));
+    } catch {
+      // ignore
+    }
+  }, [hospWatchIds]);
+
+  const pushGenericToast = useCallback((toast: Omit<GenericAlertToast, 'id' | 'timestamp'>) => {
+    const item: GenericAlertToast = {
+      ...toast,
+      id: `gt_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      timestamp: Date.now(),
+    };
+    setGenericToasts((prev) => [item, ...prev].slice(0, 3));
+  }, []);
+
+  const dismissGenericToast = useCallback((id: string) => {
+    setGenericToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const handleToggleHospWatch = useCallback((targetId: number) => {
+    setHospWatchIds((prev) => {
+      if (prev.includes(targetId)) {
+        delete firedHospReleaseRef.current[targetId];
+        return prev.filter((id) => id !== targetId);
+      }
+      return [...prev, targetId];
+    });
+  }, []);
+
+  const [abroadAlertEvents, setAbroadAlertEvents] = useState<AbroadAlertEvent[]>(() => {
+    try {
+      const saved = localStorage.getItem(ABROAD_ALERT_EVENTS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  const abroadAlertRulesRef = useRef<AbroadAlertRule[]>(abroadAlertRules);
+  abroadAlertRulesRef.current = abroadAlertRules;
+  const ruleMatchStateRef = useRef<Record<string, { wasMatched: boolean; lastStock: number; lastAlertedAt: number }>>({});
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ABROAD_ALERT_RULES_KEY, JSON.stringify(abroadAlertRules));
+    } catch {
+      // ignore
+    }
+  }, [abroadAlertRules]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ABROAD_ALERT_EVENTS_KEY, JSON.stringify(abroadAlertEvents.slice(0, 40)));
+    } catch {
+      // ignore
+    }
+  }, [abroadAlertEvents]);
+
+  // Clear unread alert badges when viewing the Items Abroad tab
+  useEffect(() => {
+    if (activeTab === 'abroad') {
+      setAbroadAlertEvents((prev) =>
+        prev.some((e) => !e.read) ? prev.map((e) => (e.read ? e : { ...e, read: true })) : prev
+      );
+    }
+  }, [activeTab]);
+
+  const unreadAbroadAlertCount = useMemo(
+    () => abroadAlertEvents.filter((e) => !e.read).length,
+    [abroadAlertEvents]
+  );
+
+  const evaluateAbroadAlerts = useCallback((items: AbroadItem[], rules: AbroadAlertRule[]) => {
+    if (!items.length || !rules.length) return;
+    const now = Date.now();
+    const RESTOCK_COOLDOWN_MS = 10 * 60 * 1000;
+    const triggeredEvents: AbroadAlertEvent[] = [];
+    const ruleUpdates = new Map<string, { lastTriggeredAt: number; lastTriggeredStock: number }>();
+    let shouldPlaySound = false;
+
+    const activePairKeys = new Set<string>();
+
+    for (const rule of rules) {
+      if (!rule.enabled) continue;
+
+      for (const item of items) {
+        if (!doesRuleMatchItem(rule, item)) continue;
+        const pairKey = `${rule.id}:${item.key}`;
+        activePairKeys.add(pairKey);
+
+        const prev = ruleMatchStateRef.current[pairKey];
+        const isAbove = meetsThreshold(item.currentStock, rule);
+
+        let shouldFire = false;
+        if (!prev) {
+          // Newly added/enabled rule or fresh session: fire if currently above threshold and not triggered in last 10m
+          if (isAbove && (!rule.lastTriggeredAt || now - rule.lastTriggeredAt > RESTOCK_COOLDOWN_MS)) {
+            shouldFire = true;
+          }
+        } else if (isAbove && !prev.wasMatched) {
+          // Crossed threshold from below -> above
+          shouldFire = true;
+        } else if (
+          isAbove &&
+          item.currentStock > prev.lastStock + 5 &&
+          now - prev.lastAlertedAt > RESTOCK_COOLDOWN_MS
+        ) {
+          // Significant restock occurred while already above threshold
+          shouldFire = true;
+        }
+
+        if (shouldFire) {
+          const ev: AbroadAlertEvent = {
+            id: `${rule.id}_${item.key}_${now}_${Math.random().toString(36).slice(2, 6)}`,
+            ruleId: rule.id,
+            itemKey: item.key,
+            itemName: item.name,
+            country: item.country,
+            countryFlag: item.countryFlag,
+            stock: item.currentStock,
+            threshold: rule.threshold,
+            timestamp: now,
+            read: false,
+          };
+          triggeredEvents.push(ev);
+          ruleUpdates.set(rule.id, { lastTriggeredAt: now, lastTriggeredStock: item.currentStock });
+          if (rule.soundEnabled) shouldPlaySound = true;
+
+          const cmpText = rule.operator === 'gte' ? `≥ ${rule.threshold}` : `> ${rule.threshold}`;
+          sendBrowserStockNotification({
+            title: `${item.countryFlag} ${item.name} Stock Alert (${item.country})`,
+            body: `${item.currentStock.toLocaleString()} in stock (Alert rule: ${cmpText}). Cost: $${item.cost.toLocaleString()}`,
+            tag: `sargus_abroad_${item.key}`,
+            onClick: () => {
+              setFocusedAbroadItemKey(item.key);
+              setActiveTab('abroad');
+            },
+          });
+
+          ruleMatchStateRef.current[pairKey] = {
+            wasMatched: isAbove,
+            lastStock: item.currentStock,
+            lastAlertedAt: now,
+          };
+        } else {
+          ruleMatchStateRef.current[pairKey] = {
+            wasMatched: isAbove,
+            lastStock: item.currentStock,
+            lastAlertedAt: prev?.lastAlertedAt || 0,
+          };
+        }
+      }
+    }
+
+    // Cleanup disabled/deleted rule state so re-enabling triggers cleanly
+    for (const key of Object.keys(ruleMatchStateRef.current)) {
+      if (!activePairKeys.has(key)) {
+        delete ruleMatchStateRef.current[key];
+      }
+    }
+
+    if (triggeredEvents.length > 0) {
+      if (shouldPlaySound) {
+        playStockAlertChime();
+      }
+      handlePushAlertToasts(triggeredEvents);
+      setAbroadAlertEvents((prev) => [...triggeredEvents, ...prev].slice(0, 40));
+      setAbroadAlertRules((prev) =>
+        prev.map((r) => {
+          const upd = ruleUpdates.get(r.id);
+          return upd ? { ...r, ...upd } : r;
+        })
+      );
+    }
+  }, [handlePushAlertToasts]);
+
+  const fetchAbroadStock = useCallback(
+    async (force = false) => {
+      if (force) setAbroadSyncing(true);
+      else setAbroadLoading(true);
+      setAbroadError(null);
+
+      try {
+        const url = force ? '/api/torn/abroad-stock?force=1' : '/api/torn/abroad-stock';
+        const headers: Record<string, string> = {};
+        if (apiKey) headers['x-torn-key'] = apiKey;
+
+        const res = await fetch(url, { headers });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error || `Server returned HTTP ${res.status}`);
+        }
+
+        const payload = data as AbroadStockResponse;
+        setAbroadStockData(payload);
+        evaluateAbroadAlerts(payload.items || [], abroadAlertRulesRef.current);
+      } catch (err: any) {
+        setAbroadError(err?.message || 'Failed to load live abroad stock data.');
+      } finally {
+        setAbroadLoading(false);
+        setAbroadSyncing(false);
+      }
+    },
+    [apiKey, evaluateAbroadAlerts]
+  );
+
+  // Poll abroad stock globally every 60s
+  useEffect(() => {
+    fetchAbroadStock(false);
+    const timer = setInterval(() => {
+      fetchAbroadStock(false);
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [fetchAbroadStock]);
+
+  // Re-evaluate immediately whenever user adds/enables/edits a rule
+  useEffect(() => {
+    if (abroadStockData?.items?.length) {
+      evaluateAbroadAlerts(abroadStockData.items, abroadAlertRules);
+    }
+  }, [abroadAlertRules, abroadStockData, evaluateAbroadAlerts]);
 
   // Archive logs older than 30 days
   const handleArchiveOldLogs = (): { count: number; message: string } => {
@@ -255,6 +620,143 @@ export default function App() {
 
     return () => clearInterval(timer);
   }, [autoRefreshInterval, apiKey]);
+
+  // Periodic live player telemetry refresh (every 45s while API key is set)
+  useEffect(() => {
+    if (!apiKey) return;
+    const id = window.setInterval(async () => {
+      try {
+        const { profile, battleStats } = await fetchSelfProfile(apiKey, false);
+        if (profile) setPlayerProfile(profile);
+        if (battleStats) setPlayerStats(battleStats);
+      } catch {
+        // silent background refresh
+      }
+    }, 45_000);
+    return () => window.clearInterval(id);
+  }, [apiKey]);
+
+  // Edge-triggered Energy Full & Xanax/Drug Ready alerts
+  useEffect(() => {
+    if (!playerProfile) return;
+    const energy = playerProfile.bars?.energy;
+    if (energy) {
+      const isFull = energy.current >= energy.maximum || energy.fulltime === 0;
+      if (prevEnergyFullRef.current === false && isFull && playerAlerts.energyFull) {
+        playStockAlertChime();
+        pushGenericToast({
+          badge: 'Energy Full',
+          title: `Energy reached ${energy.current}/${energy.maximum}`,
+          subtitle: 'Ready to train or launch hits.',
+          detail: playerProfile.name,
+          tone: 'emerald',
+          actionLabel: 'View Targets',
+        });
+        sendBrowserStockNotification({
+          title: 'Energy Full — Sargus Scouter',
+          body: `${playerProfile.name}'s Energy is full (${energy.current}/${energy.maximum}).`,
+          tag: 'sargus_energy_full',
+        });
+      }
+      prevEnergyFullRef.current = isFull;
+    }
+
+    const cooldowns = playerProfile.cooldowns;
+    if (cooldowns) {
+      const isDrugReady = cooldowns.drug <= 0;
+      if (prevDrugReadyRef.current === false && isDrugReady && playerAlerts.xanaxReady) {
+        playStockAlertChime();
+        pushGenericToast({
+          badge: 'Xanax / Drug Ready',
+          title: 'Drug cooldown has ended',
+          subtitle: 'You can take another Xanax or drug.',
+          detail: playerProfile.name,
+          tone: 'amber',
+        });
+        sendBrowserStockNotification({
+          title: 'Drug Cooldown Ready — Sargus Scouter',
+          body: `${playerProfile.name} can take a Xanax again.`,
+          tag: 'sargus_drug_ready',
+        });
+      }
+      prevDrugReadyRef.current = isDrugReady;
+    }
+  }, [playerProfile, playerAlerts, pushGenericToast]);
+
+  // Monitor watched Hospital targets every 15s for release timestamp passing
+  useEffect(() => {
+    if (hospWatchIds.length === 0) return;
+    const check = () => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      for (const watchId of hospWatchIds) {
+        const target = targets.find((t) => t.player_id === watchId);
+        if (!target) continue;
+        const isHosp = target.status.state === 'Hospital';
+        const until = target.status.until || 0;
+        const justExpired = isHosp && until > 0 && until <= nowSec;
+        const nowOkay = !isHosp && target.status.state === 'Okay';
+        if ((justExpired || nowOkay) && firedHospReleaseRef.current[watchId] !== until) {
+          firedHospReleaseRef.current[watchId] = until;
+          playStockAlertChime();
+          pushGenericToast({
+            badge: 'Hospital Release',
+            title: `${target.name} is out of hospital!`,
+            subtitle: `Lvl ${target.level} · Ready to hit in Torn`,
+            detail: 'Click Launch to jump to Saved Hits.',
+            tone: 'rose',
+            actionLabel: 'Open Saved Hits',
+            targetId: target.player_id,
+          });
+          sendBrowserStockNotification({
+            title: `${target.name} left Hospital!`,
+            body: `Level ${target.level} is now ready to attack.`,
+            tag: `sargus_hosp_${target.player_id}`,
+          });
+        }
+      }
+    };
+    check();
+    const id = window.setInterval(check, 15_000);
+    return () => window.clearInterval(id);
+  }, [hospWatchIds, targets, pushGenericToast]);
+
+  // Global keyboard shortcuts (disabled while typing inside inputs)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const tag = el?.tagName?.toLowerCase();
+      const isTyping =
+        tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(el?.isContentEditable);
+
+      if (e.key === 'Escape') {
+        setSelectedTarget(null);
+        setIsBackupModalOpen(false);
+        setIsKeyModalOpen(false);
+        setIsShortcutsModalOpen(false);
+        return;
+      }
+
+      if (isTyping || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      if (e.key === '1') setActiveTab('targets');
+      else if (e.key === '2') setActiveTab('scanner');
+      else if (e.key === '3') setActiveTab('abroad');
+      else if (e.key === '4') setActiveTab('bookmarks');
+      else if (e.key === '5') setActiveTab('history');
+      else if (e.key.toLowerCase() === 'c') setIsChainTimerOpen((prev) => !prev);
+      else if (e.key.toLowerCase() === 'b') setIsBackupModalOpen((prev) => !prev);
+      else if (e.key === '?') setIsShortcutsModalOpen((prev) => !prev);
+      else if (e.key === '/') {
+        e.preventDefault();
+        const searchInput = document.querySelector<HTMLInputElement>(
+          'input[type="text"], input[type="search"]'
+        );
+        searchInput?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Load player profile & initialize targets
   const loadProfileAndTargets = async (key: string) => {
@@ -464,6 +966,113 @@ export default function App() {
     });
   };
 
+  // Sync recent attacks from Torn API and deduplicate by tornAttackCode
+  const handleSyncTornAttacks = async () => {
+    if (!apiKey) {
+      setIsKeyModalOpen(true);
+      return;
+    }
+    setIsSyncingAttacks(true);
+    setAttackSyncError(null);
+    setAttackSyncSuccess(null);
+    try {
+      const { items: incoming, error: syncErr } = await fetchRecentAttacks(
+        apiKey,
+        playerProfile?.player_id || 0,
+        targets,
+        true
+      );
+      if (syncErr && incoming.length === 0) {
+        setAttackSyncError(syncErr);
+        return;
+      }
+      let addedCount = 0;
+      setAttackHistory((prev) => {
+        const existingCodes = new Set(
+          prev.map((i) => i.tornAttackCode).filter((c): c is string => Boolean(c))
+        );
+        const existingIds = new Set(prev.map((i) => i.id));
+        const newItems = incoming.filter((item) => {
+          if (item.tornAttackCode && existingCodes.has(item.tornAttackCode)) return false;
+          if (existingIds.has(item.id)) return false;
+          return true;
+        });
+        addedCount = newItems.length;
+        if (newItems.length === 0) return prev;
+        const merged = [...newItems, ...prev].sort((a, b) => b.timestamp - a.timestamp);
+        localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(merged));
+        return merged;
+      });
+      setAttackSyncSuccess(
+        addedCount > 0
+          ? `Synced ${addedCount} new attack${addedCount === 1 ? '' : 's'} from Torn API.`
+          : 'Attack log is already up to date with Torn API.'
+      );
+      setTimeout(() => setAttackSyncSuccess(null), 6000);
+    } catch (err: any) {
+      setAttackSyncError(err?.message || 'Failed to sync attacks from Torn API.');
+    } finally {
+      setIsSyncingAttacks(false);
+    }
+  };
+
+  // Refresh live status of bookmarked targets (sequentially to avoid rate limits)
+  const handleRefreshSavedTargets = async () => {
+    if (!apiKey) {
+      setIsKeyModalOpen(true);
+      return;
+    }
+    if (bookmarkedIds.length === 0) return;
+    setIsRefreshingSaved(true);
+    try {
+      const updates: InactiveTarget[] = [];
+      for (const id of bookmarkedIds.slice(0, 20)) {
+        const raw = await refreshTargetProfile(id, apiKey);
+        if (raw && raw.player_id) {
+          const daysOffline = calculateDaysOffline(
+            raw.last_action || { timestamp: 0, relative: '0 days' }
+          );
+          const country = extractTargetCountry(raw);
+          const profileObj: Partial<PlayerProfile> = {
+            player_id: raw.player_id,
+            name: raw.name || `User_${raw.player_id}`,
+            level: raw.level || 1,
+            rank: raw.rank || 'Civilian',
+            age: raw.age || 100,
+            faction: raw.faction,
+            last_action: raw.last_action || { status: 'Offline', relative: `${daysOffline} days ago`, timestamp: 0 },
+            status: raw.status || { description: 'Okay', details: '', state: 'Okay', until: 0 },
+            personalstats: raw.personalstats,
+          };
+          const ffScouter = calculateFFScouterEstimate(
+            profileObj,
+            playerStats || { strength: 15000, defense: 15000, speed: 15000, dexterity: 15000, total: 60000 }
+          );
+          updates.push({
+            ...profileObj,
+            daysOffline,
+            ffScouter,
+            country,
+            attackUrl: `https://www.torn.com/page.php?sid=attack&user2ID=${raw.player_id}`,
+            profileUrl: `https://www.torn.com/profiles.php?XID=${raw.player_id}`,
+          } as InactiveTarget);
+        }
+      }
+      if (updates.length > 0) {
+        handleAddScannedTargets(updates);
+        pushGenericToast({
+          badge: 'Queue Refreshed',
+          title: `Updated ${updates.length} saved target${updates.length === 1 ? '' : 's'}`,
+          subtitle: 'Live status & hospital timers synced from Torn.',
+          detail: '',
+          tone: 'indigo',
+        });
+      }
+    } finally {
+      setIsRefreshingSaved(false);
+    }
+  };
+
   // Export Handlers
   const handleExportCsv = () => {
     const headers = ['Player ID', 'Name', 'Level', 'Days Offline', 'Difficulty', 'Est. Stats', 'Country', 'Attack URL'];
@@ -497,6 +1106,42 @@ export default function App() {
     downloadAnchor.removeChild(downloadAnchor);
   };
 
+  const handleCopyDiscord = () => {
+    const text = formatDiscordShare(filteredTargets);
+    navigator.clipboard.writeText(text);
+  };
+
+  const handleCopyBBCode = () => {
+    const text = formatBBCodeShare(filteredTargets);
+    navigator.clipboard.writeText(text);
+  };
+
+  const handleRestoreBackup = (backup: UserBackupData) => {
+    if (backup.bookmarks && Array.isArray(backup.bookmarks)) {
+      setBookmarkedIds(backup.bookmarks);
+      localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(backup.bookmarks));
+    }
+    if (backup.tags && typeof backup.tags === 'object') {
+      setTagsMap(backup.tags);
+      localStorage.setItem(TAGS_STORAGE_KEY, JSON.stringify(backup.tags));
+    }
+    if (backup.notes && typeof backup.notes === 'object') {
+      setNotesMap(backup.notes);
+      localStorage.setItem(NOTES_STORAGE_KEY, JSON.stringify(backup.notes));
+    }
+    if (backup.attackHistory && Array.isArray(backup.attackHistory)) {
+      setAttackHistory(backup.attackHistory);
+      localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(backup.attackHistory));
+    }
+    if (backup.abroadAlertRules && Array.isArray(backup.abroadAlertRules)) {
+      setAbroadAlertRules(backup.abroadAlertRules);
+      localStorage.setItem(ABROAD_ALERT_RULES_KEY, JSON.stringify(backup.abroadAlertRules));
+    }
+    if (backup.apiKey && !apiKey) {
+      handleSaveKey(backup.apiKey);
+    }
+  };
+
   // Filtered and Sorted Targets Calculation
   const filteredTargets = useMemo(() => {
     return targets
@@ -508,6 +1153,12 @@ export default function App() {
         ffScouter: playerStats ? calculateFFScouterEstimate(t, playerStats) : t.ffScouter,
       }))
       .filter((target) => {
+        if (isChainSaversOnly) {
+          const state = (target.status.state || 'Okay').toLowerCase();
+          if (state !== 'okay') return false;
+          const country = (target.country || 'Torn').toLowerCase();
+          if (country !== 'torn') return false;
+        }
         if (target.daysOffline < filters.minDaysOffline) return false;
         if (target.level < filters.minLevel || target.level > filters.maxLevel) return false;
         if (filters.difficultyFilter !== 'ALL' && target.ffScouter.difficulty !== filters.difficultyFilter) {
@@ -560,6 +1211,26 @@ export default function App() {
       }));
   }, [targets, bookmarkedIds, notesMap, tagsMap, playerStats]);
 
+  // Per-target Win/Loss record computed from active + archived history
+  const targetRecordsMap = useMemo(() => {
+    const map: Record<number, { wins: number; losses: number; total: number; lastResult?: string }> = {};
+    for (const item of [...attackHistory, ...archivedHistory]) {
+      if (!map[item.targetId]) {
+        map[item.targetId] = { wins: 0, losses: 0, total: 0 };
+      }
+      if (item.result === 'SUCCESS') {
+        map[item.targetId].wins += 1;
+        map[item.targetId].total += 1;
+        if (!map[item.targetId].lastResult) map[item.targetId].lastResult = 'SUCCESS';
+      } else if (item.result === 'FAILURE') {
+        map[item.targetId].losses += 1;
+        map[item.targetId].total += 1;
+        if (!map[item.targetId].lastResult) map[item.targetId].lastResult = 'FAILURE';
+      }
+    }
+    return map;
+  }, [attackHistory, archivedHistory]);
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans selection:bg-red-500 selection:text-white flex flex-col justify-between">
       <div>
@@ -589,11 +1260,37 @@ export default function App() {
           setActiveTab={setActiveTab}
           bookmarkCount={bookmarkedIds.length}
           historyCount={attackHistory.length}
+          unreadAbroadAlertCount={unreadAbroadAlertCount}
           autoRefreshInterval={autoRefreshInterval}
           onAutoRefreshIntervalChange={handleAutoRefreshIntervalChange}
           onManualRefresh={handleManualRefresh}
           isRefreshing={isRefreshing}
           lastRefreshedAt={lastRefreshedAt}
+          onOpenChainTimer={() => setIsChainTimerOpen((prev) => !prev)}
+          chainCount={chainCount}
+          isChainTimerOpen={isChainTimerOpen}
+          onOpenBackupModal={() => setIsBackupModalOpen(true)}
+          onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
+        />
+
+        {/* Animated Floating Toast Stack for Triggered Abroad Stock Alerts */}
+        <AbroadAlertToastContainer
+          toasts={alertToasts}
+          durationMs={10000}
+          onInspect={handleInspectAlertToast}
+          onDismiss={handleDismissAlertToast}
+        />
+
+        {/* Animated Floating Toast Stack for Energy / Xanax / Hospital Alerts */}
+        <GenericAlertToastContainer
+          toasts={genericToasts}
+          durationMs={9000}
+          onAction={(toast) => {
+            if (toast.targetId) setActiveTab('bookmarks');
+            else setActiveTab('targets');
+            dismissGenericToast(toast.id);
+          }}
+          onDismiss={dismissGenericToast}
         />
 
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
@@ -603,6 +1300,14 @@ export default function App() {
             battleStats={playerStats}
             profileError={profileError}
             onOpenKeyModal={() => setIsKeyModalOpen(true)}
+            energyAlertEnabled={playerAlerts.energyFull}
+            xanaxAlertEnabled={playerAlerts.xanaxReady}
+            onToggleEnergyAlert={() =>
+              setPlayerAlerts((prev) => ({ ...prev, energyFull: !prev.energyFull }))
+            }
+            onToggleXanaxAlert={() =>
+              setPlayerAlerts((prev) => ({ ...prev, xanaxReady: !prev.xanaxReady }))
+            }
           />
 
           {/* Auto-Crawler Control Bar */}
@@ -655,6 +1360,10 @@ export default function App() {
                 isScanningLive={isScanningLive}
                 onExportCsv={handleExportCsv}
                 onExportJson={handleExportJson}
+                onCopyDiscord={handleCopyDiscord}
+                onCopyBBCode={handleCopyBBCode}
+                onToggleChainSaversOnly={() => setIsChainSaversOnly((prev) => !prev)}
+                isChainSaversOnly={isChainSaversOnly}
               />
 
               <TargetDifficultyChart targets={filteredTargets} />
@@ -665,6 +1374,7 @@ export default function App() {
                   onSelectTarget={(t) => setSelectedTarget(t)}
                   onToggleBookmark={handleToggleBookmark}
                   onMarkAttacked={handleMarkAttacked}
+                  targetRecordsMap={targetRecordsMap}
                 />
               ) : (
                 <TargetGrid
@@ -696,6 +1406,13 @@ export default function App() {
                 setBookmarkedIds([]);
                 localStorage.removeItem(BOOKMARKS_STORAGE_KEY);
               }}
+              onMarkAttacked={handleMarkAttacked}
+              onUpdateTag={handleSaveTag}
+              targetRecordsMap={targetRecordsMap}
+              hospWatchIds={hospWatchIds}
+              onToggleHospWatch={handleToggleHospWatch}
+              onRefreshSaved={handleRefreshSavedTargets}
+              isRefreshingSaved={isRefreshingSaved}
             />
           )}
 
@@ -704,6 +1421,18 @@ export default function App() {
             <AbroadStockTab
               apiKey={apiKey}
               onOpenKeyModal={() => setIsKeyModalOpen(true)}
+              stockData={abroadStockData}
+              loading={abroadLoading}
+              syncing={abroadSyncing}
+              errorMsg={abroadError}
+              onRefresh={fetchAbroadStock}
+              focusedItemKey={focusedAbroadItemKey}
+              onClearFocusedItem={() => setFocusedAbroadItemKey(null)}
+              alertRules={abroadAlertRules}
+              onUpdateAlertRules={setAbroadAlertRules}
+              alertEvents={abroadAlertEvents}
+              onClearAlertEvents={() => setAbroadAlertEvents([])}
+              onPreviewAlertToast={(ev) => handlePushAlertToasts([ev])}
             />
           )}
 
@@ -720,6 +1449,11 @@ export default function App() {
               onArchiveOldLogs={handleArchiveOldLogs}
               onRestoreArchived={handleRestoreArchivedLogs}
               onClearArchived={handleClearArchivedHistory}
+              onSyncAttacks={handleSyncTornAttacks}
+              isSyncingAttacks={isSyncingAttacks}
+              syncError={attackSyncError}
+              syncSuccess={attackSyncSuccess}
+              targetRecordsMap={targetRecordsMap}
             />
           )}
         </main>
@@ -741,6 +1475,78 @@ export default function App() {
         currentKey={apiKey}
         onSaveKey={handleSaveKey}
       />
+
+      {/* Live Chain Countdown Timer Widget */}
+      <ChainTimerWidget
+        targets={targets}
+        onMarkAttacked={handleMarkAttacked}
+        isOpen={isChainTimerOpen}
+        onClose={() => setIsChainTimerOpen(false)}
+        chainCount={chainCount}
+        onChainCountChange={setChainCount}
+        apiKey={apiKey}
+      />
+
+      {/* Storage and Cloud Backup Modal */}
+      <BackupModal
+        isOpen={isBackupModalOpen}
+        onClose={() => setIsBackupModalOpen(false)}
+        apiKey={apiKey}
+        bookmarks={bookmarkedIds}
+        tags={tagsMap}
+        notes={notesMap}
+        attackHistory={attackHistory}
+        abroadAlertRules={abroadAlertRules}
+        onRestoreBackup={handleRestoreBackup}
+      />
+
+      {/* Keyboard Shortcuts Legend Modal */}
+      {isShortcutsModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 font-mono"
+          onClick={() => setIsShortcutsModalOpen(false)}
+        >
+          <div
+            className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-3.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-bold text-white">
+                <Keyboard className="w-4 h-4 text-amber-400" />
+                <span>Keyboard Shortcuts</span>
+              </div>
+              <button
+                onClick={() => setIsShortcutsModalOpen(false)}
+                className="text-slate-400 hover:text-white p-1"
+                aria-label="Close shortcuts"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-2.5 text-xs">
+              {[
+                ['1', 'Target Scout tab'],
+                ['2', 'Faction Scanner tab'],
+                ['3', 'Items Abroad tab'],
+                ['4', 'Saved Hits queue'],
+                ['5', 'Attack History tab'],
+                ['C', 'Toggle Live Chain Timer'],
+                ['B', 'Open Backup & Sync'],
+                ['/', 'Focus search input'],
+                ['?', 'Toggle this shortcuts legend'],
+                ['Esc', 'Close open modal'],
+              ].map(([key, desc]) => (
+                <div key={key} className="flex items-center justify-between py-1 border-b border-slate-800/70 last:border-0">
+                  <span className="text-slate-300">{desc}</span>
+                  <kbd className="px-2 py-0.5 rounded bg-slate-950 border border-slate-700 text-amber-300 font-bold text-[11px]">
+                    {key}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Footer */}
       <footer className="border-t border-slate-900 bg-slate-950 py-6 text-center text-xs text-slate-500 font-mono">

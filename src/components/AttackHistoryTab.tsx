@@ -29,6 +29,8 @@ import {
   RotateCcw,
   CheckSquare,
   Square,
+  RefreshCw,
+  ShieldAlert,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -53,6 +55,11 @@ interface AttackHistoryTabProps {
   onArchiveOldLogs: () => { count: number; message: string };
   onRestoreArchived: () => void;
   onClearArchived: () => void;
+  onSyncAttacks?: () => void;
+  isSyncingAttacks?: boolean;
+  syncError?: string | null;
+  syncSuccess?: string | null;
+  targetRecordsMap?: Record<number, { wins: number; losses: number; total: number; lastResult?: string }>;
 }
 
 const CustomTooltip = ({ active, payload, label }: any) => {
@@ -104,6 +111,11 @@ export const AttackHistoryTab: React.FC<AttackHistoryTabProps> = ({
   onArchiveOldLogs,
   onRestoreArchived,
   onClearArchived,
+  onSyncAttacks,
+  isSyncingAttacks = false,
+  syncError = null,
+  syncSuccess = null,
+  targetRecordsMap,
 }) => {
   const [showArchiveModal, setShowArchiveModal] = useState<boolean>(false);
   const [archiveBannerMsg, setArchiveBannerMsg] = useState<string | null>(null);
@@ -750,6 +762,19 @@ export const AttackHistoryTab: React.FC<AttackHistoryTabProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+            {/* Sync Recent Torn Attacks */}
+            {onSyncAttacks && (
+              <button
+                onClick={onSyncAttacks}
+                disabled={isSyncingAttacks}
+                className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-xs text-emerald-300 font-mono font-bold flex items-center gap-1.5 transition-all shadow-sm disabled:opacity-60"
+                title="Pull recent attacks from Torn API (auto-deduplicated)"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isSyncingAttacks ? 'animate-spin' : ''}`} />
+                <span>{isSyncingAttacks ? 'Syncing...' : 'Sync Torn Attacks'}</span>
+              </button>
+            )}
+
             {/* Select Multiple Mode Toggle */}
             <button
               onClick={handleToggleMultiSelect}
@@ -813,6 +838,19 @@ export const AttackHistoryTab: React.FC<AttackHistoryTabProps> = ({
             </button>
           </div>
         </div>
+
+        {(syncError || syncSuccess) && (
+          <div
+            className={`px-4 py-2 text-xs font-mono border-b flex items-center gap-2 ${
+              syncError
+                ? 'bg-rose-950/60 border-rose-800/60 text-rose-300'
+                : 'bg-emerald-950/50 border-emerald-800/60 text-emerald-300'
+            }`}
+          >
+            {syncError ? <AlertCircle className="w-3.5 h-3.5 shrink-0" /> : <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+            <span>{syncError || syncSuccess}</span>
+          </div>
+        )}
 
         {/* Search & Filter Controls Bar */}
         <div className="p-3 bg-slate-950/70 border-b border-slate-800/80 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3 font-mono">
@@ -1084,9 +1122,34 @@ export const AttackHistoryTab: React.FC<AttackHistoryTabProps> = ({
                                 <ExternalLink className="w-3 h-3" />
                               </a>
                             </div>
-                            <div className="text-[11px] text-slate-500">
-                              ID: <span className="text-slate-400">{item.targetId}</span>
-                              {item.factionName && <span> · {item.factionName}</span>}
+                            <div className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap">
+                              <span>
+                                ID: <span className="text-slate-400">{item.targetId}</span>
+                              </span>
+                              {item.factionName && <span>· {item.factionName}</span>}
+                              {item.syncedFromApi && (
+                                <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30">
+                                  API
+                                </span>
+                              )}
+                              {(() => {
+                                const rec = targetRecordsMap?.[item.targetId];
+                                if (!rec || rec.total <= 0) return null;
+                                const isRisky = rec.losses > rec.wins || rec.losses >= 2;
+                                return (
+                                  <span
+                                    className={`px-1.5 py-0.2 rounded text-[10px] font-bold border inline-flex items-center gap-0.5 ${
+                                      isRisky
+                                        ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                                        : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                    }`}
+                                    title={`Recorded W-L vs ${item.targetName}`}
+                                  >
+                                    {isRisky && <ShieldAlert className="w-2.5 h-2.5" />}
+                                    {rec.wins}W-{rec.losses}L{isRisky ? ' Risky' : ''}
+                                  </span>
+                                );
+                              })()}
                             </div>
                           </div>
                         </div>
@@ -1117,6 +1180,17 @@ export const AttackHistoryTab: React.FC<AttackHistoryTabProps> = ({
                       <td className="py-3.5 px-3">
                         <div className={`inline-flex items-center px-2.5 py-0.5 rounded text-xs font-bold border ${diffStyle.badgeBg}`}>
                           {item.difficultyLabel}
+                        </div>
+                        <div className="mt-1 flex items-center gap-1.5 flex-wrap text-[10px] font-mono">
+                          {item.resultDetail && (
+                            <span className="text-slate-400">{item.resultDetail}</span>
+                          )}
+                          {typeof item.respectEarned === 'number' && item.respectEarned > 0 && (
+                            <span className="text-amber-300 font-bold">+{item.respectEarned.toFixed(2)} rep</span>
+                          )}
+                          {typeof item.muggedCash === 'number' && item.muggedCash > 0 && (
+                            <span className="text-emerald-400 font-bold">${item.muggedCash.toLocaleString()}</span>
+                          )}
                         </div>
                       </td>
 
