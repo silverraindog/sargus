@@ -12,6 +12,8 @@ interface TargetFilterBarProps {
   filteredCount: number;
   onScanMoreLive?: () => void;
   isScanningLive?: boolean;
+  onExportCsv?: () => void;
+  onExportJson?: () => void;
 }
 
 export const TargetFilterBar: React.FC<TargetFilterBarProps> = ({
@@ -24,6 +26,8 @@ export const TargetFilterBar: React.FC<TargetFilterBarProps> = ({
   filteredCount,
   onScanMoreLive,
   isScanningLive,
+  onExportCsv,
+  onExportJson,
 }) => {
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 mb-6 shadow-lg space-y-4 text-slate-100">
@@ -58,6 +62,27 @@ export const TargetFilterBar: React.FC<TargetFilterBarProps> = ({
           <div className="text-xs text-slate-400 font-mono">
             Showing <span className="text-white font-bold">{filteredCount}</span> of{' '}
             <span className="text-slate-500">{totalCount}</span> targets
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {onExportCsv && (
+              <button
+                onClick={onExportCsv}
+                className="px-2.5 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 rounded-lg text-xs font-mono transition-colors"
+                title="Export filtered targets to CSV"
+              >
+                CSV
+              </button>
+            )}
+            {onExportJson && (
+              <button
+                onClick={onExportJson}
+                className="px-2.5 py-1.5 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 rounded-lg text-xs font-mono transition-colors"
+                title="Export filtered targets to JSON"
+              >
+                JSON
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1 p-1 bg-slate-950 rounded-lg border border-slate-800">

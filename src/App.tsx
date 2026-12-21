@@ -26,6 +26,7 @@ import { Key, ShieldAlert } from 'lucide-react';
 
 const BOOKMARKS_STORAGE_KEY = 'torn_scouter_bookmarks';
 const NOTES_STORAGE_KEY = 'torn_scouter_notes';
+const TAGS_STORAGE_KEY = 'torn_scouter_tags';
 const HISTORY_STORAGE_KEY = 'sargus_attack_history';
 const ARCHIVE_STORAGE_KEY = 'sargus_archived_attack_history';
 const AUTO_REFRESH_STORAGE_KEY = 'sargus_auto_refresh_sec';
@@ -85,6 +86,28 @@ export default function App() {
       return {};
     }
   });
+
+  const [tagsMap, setTagsMap] = useState<Record<number, 'High Value' | 'Easy Respect' | 'Farm' | 'Caution'>>(() => {
+    try {
+      const saved = localStorage.getItem(TAGS_STORAGE_KEY);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  const handleSaveTag = (targetId: number, tag?: 'High Value' | 'Easy Respect' | 'Farm' | 'Caution') => {
+    setTagsMap((prev) => {
+      const updated = { ...prev };
+      if (tag) {
+        updated[targetId] = tag;
+      } else {
+        delete updated[targetId];
+      }
+      localStorage.setItem(TAGS_STORAGE_KEY, JSON.stringify(updated));
+      return updated;
+    });
+  };
 
   const [attackHistory, setAttackHistory] = useState<AttackHistoryItem[]>(() => {
     try {
@@ -441,11 +464,45 @@ export default function App() {
     });
   };
 
+  // Export Handlers
+  const handleExportCsv = () => {
+    const headers = ['Player ID', 'Name', 'Level', 'Days Offline', 'Difficulty', 'Est. Stats', 'Country', 'Attack URL'];
+    const rows = filteredTargets.map(t => [
+      t.player_id,
+      `"${t.name}"`,
+      t.level,
+      t.daysOffline,
+      t.ffScouter.difficultyLabel,
+      t.ffScouter.estimatedTotalStats,
+      t.country || 'Torn',
+      t.attackUrl
+    ]);
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `sargus_targets_${Date.now()}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleExportJson = () => {
+    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(filteredTargets, null, 2));
+    const downloadAnchor = document.createElement('a');
+    downloadAnchor.setAttribute('href', dataStr);
+    downloadAnchor.setAttribute('download', `sargus_targets_${Date.now()}.json`);
+    document.body.appendChild(downloadAnchor);
+    downloadAnchor.click();
+    downloadAnchor.removeChild(downloadAnchor);
+  };
+
   // Filtered and Sorted Targets Calculation
   const filteredTargets = useMemo(() => {
     return targets
       .map((t) => ({
         ...t,
+        tag: tagsMap[t.player_id] || t.tag,
         isBookmarked: bookmarkedIds.includes(t.player_id),
         notes: notesMap[t.player_id] || t.notes || '',
         ffScouter: playerStats ? calculateFFScouterEstimate(t, playerStats) : t.ffScouter,
@@ -488,7 +545,7 @@ export default function App() {
         }
         return filters.sortOrder === 'desc' ? -comp : comp;
       });
-  }, [targets, filters, bookmarkedIds, notesMap, playerStats]);
+  }, [targets, filters, bookmarkedIds, notesMap, tagsMap, playerStats]);
 
   // Bookmarked targets list
   const bookmarkedTargets = useMemo(() => {
@@ -496,11 +553,12 @@ export default function App() {
       .filter((t) => bookmarkedIds.includes(t.player_id))
       .map((t) => ({
         ...t,
+        tag: tagsMap[t.player_id] || t.tag,
         isBookmarked: true,
         notes: notesMap[t.player_id] || '',
         ffScouter: playerStats ? calculateFFScouterEstimate(t, playerStats) : t.ffScouter,
       }));
-  }, [targets, bookmarkedIds, notesMap, playerStats]);
+  }, [targets, bookmarkedIds, notesMap, tagsMap, playerStats]);
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 font-sans selection:bg-red-500 selection:text-white flex flex-col justify-between">
@@ -595,6 +653,8 @@ export default function App() {
                 filteredCount={filteredTargets.length}
                 onScanMoreLive={handleScanMoreLive}
                 isScanningLive={isScanningLive}
+                onExportCsv={handleExportCsv}
+                onExportJson={handleExportJson}
               />
 
               <TargetDifficultyChart targets={filteredTargets} />
@@ -639,9 +699,12 @@ export default function App() {
             />
           )}
 
-          {/* Tab 4: Abroad Stock Timeline */}
+          {/* Tab 4: Items Abroad & 7-Day Stock History */}
           {activeTab === 'abroad' && (
-            <AbroadStockTab />
+            <AbroadStockTab
+              apiKey={apiKey}
+              onOpenKeyModal={() => setIsKeyModalOpen(true)}
+            />
           )}
 
           {/* Tab 5: Attack History Log */}
@@ -668,6 +731,7 @@ export default function App() {
         onClose={() => setSelectedTarget(null)}
         onToggleBookmark={handleToggleBookmark}
         onSaveNotes={handleSaveNotes}
+        onSaveTag={handleSaveTag}
       />
 
       {/* API Key Modal */}

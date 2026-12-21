@@ -82,6 +82,7 @@ export interface InactiveTarget extends PlayerProfile {
   profileUrl: string;
   daysOffline: number;
   notes?: string;
+  tag?: 'High Value' | 'Easy Respect' | 'Farm' | 'Caution';
   isBookmarked?: boolean;
   lastAttackedTimestamp?: number;
   country?: string; // Target player's country / location (e.g. 'Torn', 'Canada', 'Mexico')
@@ -100,26 +101,87 @@ export interface AttackHistoryItem {
   attackUrl: string;
   timestamp: number;
   result?: 'SUCCESS' | 'FAILURE' | 'PENDING';
+  lootProfit?: number;
 }
 
 export interface HourlyStockPoint {
+  hourKey: string; // e.g. '2026-12-20T18'
   timestamp: number;
-  hourLabel: string;
-  stock: number;
-  purchased: number;
+  hourLabel: string; // e.g. '12/20 18:00'
+  stock: number | null; // null if hour has not been observed yet
+  minStock: number | null;
+  maxStock: number | null;
+  purchased: number; // total observed stock decreases during this hour
+  restocked: number; // total observed stock increases during this hour
+  restockEvent: boolean; // true if a restock jump occurred during this hour
+  samples: number; // number of real polls recorded in this hour
+  recorded: boolean; // true if backed by at least one live poll
+}
+
+export interface RestockEvent {
+  timestamp: number;
+  fromStock: number;
+  toStock: number;
+  added: number;
 }
 
 export interface AbroadItem {
+  key: string; // composite `${countryCode}:${itemId}`
   itemId: number;
   name: string;
-  category: 'Drug' | 'Plushie' | 'Flower' | 'Special';
-  country: string;
+  category: string;
+  countryCode: string; // e.g. 'sou'
+  country: string; // e.g. 'South Africa'
+  countryFlag: string;
+  flightTimeStandard: string;
+  flightTimeAirstrip: string;
   cost: number;
-  marketPrice: number;
+  marketPrice: number | null; // live Torn market_value when API key available
+  profit: number | null; // marketPrice - cost (null if marketPrice unavailable)
+  roi: number | null; // percentage ROI (null if unavailable)
   currentStock: number;
-  maxStock: number;
-  lastRestockedTimestamp: number;
+  maxStockObserved: number;
+  countryUpdatedAt: number; // unix ms from YATA
+  lastRestockedTimestamp: number | null;
+  lastSeenInStockTimestamp: number | null;
+  totalPurchased7d: number;
+  totalRestocked7d: number;
+  restockCount7d: number;
+  recordedHours: number;
+  peakBuyingHour: string | null;
+  peakBuyingAmount: number;
+  restockEvents: RestockEvent[];
   history: HourlyStockPoint[];
+}
+
+export interface AbroadCountrySummary {
+  code: string;
+  name: string;
+  flag: string;
+  flightTimeStandard: string;
+  flightTimeAirstrip: string;
+  totalItems: number;
+  inStockItems: number;
+  updatedAt: number; // unix ms
+}
+
+export interface AbroadStockResponse {
+  items: AbroadItem[];
+  countries: AbroadCountrySummary[];
+  categories: string[];
+  meta: {
+    source: string;
+    lastPolledAt: number;
+    nextPollAt: number;
+    pollIntervalSec: number;
+    marketPricesLoaded: boolean;
+    marketPricesUpdatedAt: number | null;
+    totalItems: number;
+    totalInStock: number;
+    recordedHoursSpan: number;
+    recordingStartedAt: number;
+    historyError: string | null;
+  };
 }
 
 export interface FilterOptions {

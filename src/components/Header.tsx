@@ -86,7 +86,7 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           >
             <Globe className="w-4 h-4 text-indigo-400" />
-            <span>Abroad Stock</span>
+            <span>Items Abroad</span>
           </button>
 
           <button
@@ -171,6 +171,41 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Mobile Navigation Bar */}
+      <nav className="flex md:hidden items-center gap-1.5 overflow-x-auto px-4 pb-2 pt-0.5 text-xs font-medium border-t border-slate-900/80">
+        {([
+          { id: 'targets', label: 'Targets', icon: Search },
+          { id: 'scanner', label: 'Faction', icon: Shield },
+          { id: 'abroad', label: 'Items Abroad', icon: Globe },
+          { id: 'bookmarks', label: 'Saved', icon: Bookmark, count: bookmarkCount },
+          { id: 'history', label: 'History', icon: History, count: historyCount },
+        ] as const).map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-3 py-1.5 rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                active
+                  ? tab.id === 'abroad'
+                    ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/40'
+                    : 'bg-red-500/15 text-red-400 border border-red-500/40'
+                  : 'text-slate-400 hover:text-white bg-slate-900/60 border border-slate-800/80'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+              {'count' in tab && tab.count > 0 && (
+                <span className="text-[10px] font-mono bg-slate-800 text-white px-1.5 rounded-full">
+                  {tab.count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
     </header>
   );
 };

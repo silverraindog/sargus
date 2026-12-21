@@ -8,6 +8,7 @@ interface TargetDetailModalProps {
   onClose: () => void;
   onToggleBookmark: (targetId: number) => void;
   onSaveNotes: (targetId: number, notes: string) => void;
+  onSaveTag?: (targetId: number, tag?: 'High Value' | 'Easy Respect' | 'Farm' | 'Caution') => void;
 }
 
 export const TargetDetailModal: React.FC<TargetDetailModalProps> = ({
@@ -15,6 +16,7 @@ export const TargetDetailModal: React.FC<TargetDetailModalProps> = ({
   onClose,
   onToggleBookmark,
   onSaveNotes,
+  onSaveTag,
 }) => {
   if (!target) return null;
 
@@ -197,6 +199,36 @@ export const TargetDetailModal: React.FC<TargetDetailModalProps> = ({
               <span className="text-slate-300 font-bold">Total Estimated Stats:</span>
               <span className="text-emerald-400 font-extrabold">{formatStatNumber(target.ffScouter.estimatedTotalStats)} BS</span>
             </div>
+          </div>
+        </div>
+
+        {/* Target Custom Tags */}
+        <div className="mb-4">
+          <label className="block text-xs font-mono text-slate-300 uppercase tracking-wider mb-2">
+            Tactical Target Tag
+          </label>
+          <div className="flex flex-wrap items-center gap-2">
+            {(['High Value', 'Easy Respect', 'Farm', 'Caution'] as const).map((t) => {
+              const active = target.tag === t;
+              const tagColor =
+                t === 'High Value'
+                  ? active ? 'bg-amber-500 text-slate-950 font-bold border-amber-400' : 'bg-amber-950/60 text-amber-300 border-amber-800'
+                  : t === 'Easy Respect'
+                  ? active ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-400' : 'bg-emerald-950/60 text-emerald-300 border-emerald-800'
+                  : t === 'Farm'
+                  ? active ? 'bg-sky-500 text-slate-950 font-bold border-sky-400' : 'bg-sky-950/60 text-sky-300 border-sky-800'
+                  : active ? 'bg-rose-500 text-slate-950 font-bold border-rose-400' : 'bg-rose-950/60 text-rose-300 border-rose-800';
+
+              return (
+                <button
+                  key={t}
+                  onClick={() => onSaveTag && onSaveTag(target.player_id, active ? undefined : t)}
+                  className={`px-3 py-1 rounded-lg text-xs font-mono border transition-all ${tagColor}`}
+                >
+                  {t} {active && '✓'}
+                </button>
+              );
+            })}
           </div>
         </div>
 

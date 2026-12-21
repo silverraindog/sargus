@@ -3,6 +3,12 @@ import { createServer as createViteServer } from 'vite';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import {
+  initAbroadStockService,
+  pollYataAbroadStock,
+  refreshTornMarketPrices,
+  buildAbroadStockResponse,
+} from './abroadStockService';
 
 dotenv.config();
 
@@ -1200,107 +1206,35 @@ app.get(['/api/torn/scan-range', '/api/scan-range'], async (req, res) => {
   }
 });
 
-// Abroad Stock & Historical Timeline Database
-const ABROAD_FILE_PATH = path.join(DATA_DIR, 'abroad_stock_items.json');
-
-const INITIAL_ABROAD_ITEMS = [
-  { itemId: 206, name: 'Xanax', category: 'Drug', country: 'South Africa', cost: 20000, marketPrice: 850000, maxStock: 200 },
-  { itemId: 382, name: 'Ivory', category: 'Special', country: 'South Africa', cost: 3500, marketPrice: 42000, maxStock: 50 },
-  { itemId: 281, name: 'Lion Plushie', category: 'Plushie', country: 'South Africa', cost: 15000, marketPrice: 40000, maxStock: 35 },
-  { itemId: 260, name: 'XTC', category: 'Drug', country: 'Switzerland', cost: 14000, marketPrice: 450000, maxStock: 120 },
-  { itemId: 384, name: 'Poinsettia', category: 'Flower', country: 'Switzerland', cost: 4500, marketPrice: 55000, maxStock: 45 },
-  { itemId: 283, name: 'Chamois Plushie', category: 'Plushie', country: 'Switzerland', cost: 12000, marketPrice: 35000, maxStock: 40 },
-  { itemId: 261, name: 'Cannabis', category: 'Drug', country: 'Japan', cost: 5000, marketPrice: 180000, maxStock: 150 },
-  { itemId: 386, name: 'Sakura Blossom', category: 'Flower', country: 'Japan', cost: 6000, marketPrice: 70000, maxStock: 60 },
-  { itemId: 274, name: 'Anime Figurine', category: 'Special', country: 'Japan', cost: 25000, marketPrice: 320000, maxStock: 25 },
-  { itemId: 262, name: 'Ketamine', category: 'Drug', country: 'UAE', cost: 18000, marketPrice: 380000, maxStock: 90 },
-  { itemId: 286, name: 'Camel Plushie', category: 'Plushie', country: 'UAE', cost: 18000, marketPrice: 50000, maxStock: 30 },
-  { itemId: 388, name: 'Falcon', category: 'Special', country: 'UAE', cost: 45000, marketPrice: 650000, maxStock: 12 },
-  { itemId: 263, name: 'LSD', category: 'Drug', country: 'United Kingdom', cost: 20000, marketPrice: 520000, maxStock: 70 },
-  { itemId: 390, name: 'Daffodil', category: 'Flower', country: 'United Kingdom', cost: 3000, marketPrice: 38000, maxStock: 65 },
-  { itemId: 275, name: 'Big Ben Replica', category: 'Special', country: 'United Kingdom', cost: 22000, marketPrice: 280000, maxStock: 20 },
-  { itemId: 264, name: 'Opium', category: 'Drug', country: 'China', cost: 35000, marketPrice: 750000, maxStock: 50 },
-  { itemId: 392, name: 'Peony', category: 'Flower', country: 'China', cost: 4000, marketPrice: 48000, maxStock: 55 },
-  { itemId: 276, name: 'Jade Buddha', category: 'Special', country: 'China', cost: 30000, marketPrice: 400000, maxStock: 18 },
-  { itemId: 265, name: 'Shrooms', category: 'Drug', country: 'Argentina', cost: 8000, marketPrice: 220000, maxStock: 110 },
-  { itemId: 394, name: 'Ceiba Flower', category: 'Flower', country: 'Argentina', cost: 3500, marketPrice: 42000, maxStock: 60 },
-  { itemId: 277, name: 'Football', category: 'Special', country: 'Argentina', cost: 10000, marketPrice: 150000, maxStock: 35 },
-  { itemId: 266, name: 'Speed', category: 'Drug', country: 'Canada', cost: 15000, marketPrice: 310000, maxStock: 100 },
-  { itemId: 396, name: 'Maple Leaf', category: 'Flower', country: 'Canada', cost: 2500, marketPrice: 30000, maxStock: 75 },
-  { itemId: 278, name: 'Moose Plushie', category: 'Plushie', country: 'Canada', cost: 14000, marketPrice: 38000, maxStock: 40 },
-  { itemId: 267, name: 'Ecstasy', category: 'Drug', country: 'Cayman Islands', cost: 14000, marketPrice: 350000, maxStock: 90 },
-  { itemId: 398, name: 'Hibiscus', category: 'Flower', country: 'Cayman Islands', cost: 3000, marketPrice: 35000, maxStock: 70 },
-  { itemId: 279, name: 'Pearl', category: 'Special', country: 'Cayman Islands', cost: 20000, marketPrice: 260000, maxStock: 22 },
-  { itemId: 268, name: 'Speed', category: 'Drug', country: 'Hawaii', cost: 15000, marketPrice: 310000, maxStock: 110 },
-  { itemId: 400, name: 'Orchid', category: 'Flower', country: 'Hawaii', cost: 3500, marketPrice: 40000, maxStock: 65 },
-  { itemId: 280, name: 'Tiki Totem', category: 'Special', country: 'Hawaii', cost: 18000, marketPrice: 240000, maxStock: 28 },
-  { itemId: 269, name: 'Tequila', category: 'Drug', country: 'Mexico', cost: 5000, marketPrice: 190000, maxStock: 140 },
-  { itemId: 402, name: 'Dahlia', category: 'Flower', country: 'Mexico', cost: 2500, marketPrice: 32000, maxStock: 85 },
-  { itemId: 282, name: 'Sombrero', category: 'Special', country: 'Mexico', cost: 9000, marketPrice: 120000, maxStock: 45 },
-];
-
-function getOrGenerateAbroadStock() {
+// Abroad Stock & Live 7-Day Hourly History Routes
+app.get(['/api/torn/abroad-stock', '/api/abroad-stock'], async (req, res) => {
   try {
-    if (fs.existsSync(ABROAD_FILE_PATH)) {
-      const content = fs.readFileSync(ABROAD_FILE_PATH, 'utf-8');
-      const parsed = JSON.parse(content);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
-      }
-    }
-  } catch (e) {
-    console.error('Failed to read abroad stock DB:', e);
-  }
+    const force = req.query.force === '1' || req.query.force === 'true';
+    const apiKey = (req.query.key as string) || (req.headers['x-torn-key'] as string) || crawlerApiKey;
 
-  // Generate 7 days of hourly historical points (~168 hours) for each item
-  const now = Date.now();
-  const oneHourMs = 3600 * 1000;
-  const items = INITIAL_ABROAD_ITEMS.map((base) => {
-    let stock = Math.floor(base.maxStock * (0.3 + Math.random() * 0.7));
-    const history = [];
-
-    for (let i = 168; i >= 0; i--) {
-      const pointTime = now - i * oneHourMs;
-      const dateObj = new Date(pointTime);
-      const hourLabel = `${dateObj.getMonth() + 1}/${dateObj.getDate()} ${String(dateObj.getHours()).padStart(2, '0')}:00`;
-
-      // Simulate purchasing & restocking hourly
-      const purchased = Math.floor(Math.random() * (base.maxStock * 0.25));
-      stock -= purchased;
-      if (stock < 5 || Math.random() < 0.15) {
-        // Restock event!
-        stock = base.maxStock;
-      }
-      stock = Math.max(0, Math.min(base.maxStock, stock));
-
-      history.push({
-        timestamp: pointTime,
-        hourLabel,
-        stock,
-        purchased: Math.max(0, purchased),
-      });
+    if (force) {
+      await pollYataAbroadStock(true);
     }
 
-    return {
-      ...base,
-      currentStock: history[history.length - 1].stock,
-      lastRestockedTimestamp: now - Math.floor(Math.random() * 3600 * 4 * 1000),
-      history,
-    };
-  });
+    const current = buildAbroadStockResponse();
+    // If no data recorded yet, wait for an initial live poll before responding
+    if (current.items.length === 0) {
+      await pollYataAbroadStock(true);
+    }
 
-  try {
-    fs.writeFileSync(ABROAD_FILE_PATH, JSON.stringify(items, null, 2), 'utf-8');
-  } catch (e) {
-    console.error('Failed to save abroad stock DB:', e);
+    if (apiKey) {
+      // Refresh Torn market prices in parallel if cache expired (wait up to 3s on first load so profits appear cleanly)
+      await Promise.race([
+        refreshTornMarketPrices(apiKey),
+        new Promise((resolve) => setTimeout(resolve, 3500)),
+      ]);
+    }
+
+    return res.json(buildAbroadStockResponse());
+  } catch (err: any) {
+    console.error('[AbroadStock] Endpoint error:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to load abroad stock data' });
   }
-
-  return items;
-}
-
-app.get(['/api/torn/abroad-stock', '/api/abroad-stock'], (req, res) => {
-  const items = getOrGenerateAbroadStock();
-  return res.json({ items, timestamp: Date.now() });
 });
   // Ensure any unmatched API route returns JSON instead of falling through to Vite SPA HTML
   app.all('/api/*', (req, res) => {
@@ -1330,6 +1264,9 @@ async function startServer() {
       res.sendFile(path.resolve('dist/index.html'));
     });
   }
+
+  // Start persistent YATA abroad stock hourly recorder
+  initAbroadStockService(DATA_DIR, crawlerApiKey || undefined);
 
   // Start background auto-crawler loop if enabled in persistent config
   if (crawlerEnabled) {
