@@ -16,6 +16,7 @@ import { BookmarksDrawer } from './components/BookmarksDrawer';
 import { AttackHistoryTab } from './components/AttackHistoryTab';
 import { AutoCrawlerWidget } from './components/AutoCrawlerWidget';
 import { TargetDifficultyChart } from './components/TargetDifficultyChart';
+import { AbroadStockTab } from './components/AbroadStockTab';
 
 import { AttackHistoryItem, BattleStats, FilterOptions, InactiveTarget, PlayerProfile } from './types/torn';
 import { clearStoredApiKey, fetchSelfProfile, getStoredApiKey, loadInitialTargets, setStoredApiKey } from './services/tornApi';
@@ -103,7 +104,7 @@ export default function App() {
     }
   });
 
-  const [activeTab, setActiveTab] = useState<'targets' | 'scanner' | 'bookmarks' | 'history'>('targets');
+  const [activeTab, setActiveTab] = useState<'targets' | 'scanner' | 'bookmarks' | 'history' | 'abroad'>('targets');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
 
   // Archive logs older than 30 days
@@ -638,7 +639,12 @@ export default function App() {
             />
           )}
 
-          {/* Tab 4: Attack History Log */}
+          {/* Tab 4: Abroad Stock Timeline */}
+          {activeTab === 'abroad' && (
+            <AbroadStockTab />
+          )}
+
+          {/* Tab 5: Attack History Log */}
           {activeTab === 'history' && (
             <AttackHistoryTab
               history={attackHistory}

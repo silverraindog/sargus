@@ -102,6 +102,26 @@ export interface AttackHistoryItem {
   result?: 'SUCCESS' | 'FAILURE' | 'PENDING';
 }
 
+export interface HourlyStockPoint {
+  timestamp: number;
+  hourLabel: string;
+  stock: number;
+  purchased: number;
+}
+
+export interface AbroadItem {
+  itemId: number;
+  name: string;
+  category: 'Drug' | 'Plushie' | 'Flower' | 'Special';
+  country: string;
+  cost: number;
+  marketPrice: number;
+  currentStock: number;
+  maxStock: number;
+  lastRestockedTimestamp: number;
+  history: HourlyStockPoint[];
+}
+
 export interface FilterOptions {
   minDaysOffline: number; // 30 = 1 month
   minLevel: number;

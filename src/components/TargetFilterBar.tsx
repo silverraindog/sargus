@@ -83,31 +83,57 @@ export const TargetFilterBar: React.FC<TargetFilterBarProps> = ({
         </div>
       </div>
 
-      {/* Offline Duration Segmented Tabs */}
-      <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-800">
-        <span className="text-xs font-mono text-slate-400 flex items-center gap-1 shrink-0 mr-1">
-          <Clock className="w-3.5 h-3.5 text-red-400" /> INACTIVE DURATION:
-        </span>
+      {/* Offline Duration Segmented Tabs & Quick Presets */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-mono text-slate-400 flex items-center gap-1 shrink-0 mr-1">
+            <Clock className="w-3.5 h-3.5 text-red-400" /> INACTIVE DURATION:
+          </span>
 
-        {[
-          { days: 30, label: '≥ 1 Month (30d+)' },
-          { days: 60, label: '≥ 2 Months (60d+)' },
-          { days: 90, label: '≥ 3 Months (90d+)' },
-          { days: 180, label: '≥ 6 Months (180d+)' },
-          { days: 365, label: '≥ 1 Year (365d+)' },
-        ].map((item) => (
+          {[
+            { days: 30, label: '≥ 1 Month (30d+)' },
+            { days: 60, label: '≥ 2 Months (60d+)' },
+            { days: 90, label: '≥ 3 Months (90d+)' },
+            { days: 180, label: '≥ 6 Months (180d+)' },
+            { days: 365, label: '≥ 1 Year (365d+)' },
+          ].map((item) => (
+            <button
+              key={item.days}
+              onClick={() => onFilterChange({ minDaysOffline: item.days })}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                filters.minDaysOffline === item.days
+                  ? 'bg-red-600 text-white font-semibold shadow-md shadow-red-950/50'
+                  : 'bg-slate-950 text-slate-300 border border-slate-800 hover:border-slate-700 hover:text-white'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
-            key={item.days}
-            onClick={() => onFilterChange({ minDaysOffline: item.days })}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-              filters.minDaysOffline === item.days
-                ? 'bg-red-600 text-white font-semibold shadow-md shadow-red-950/50'
-                : 'bg-slate-950 text-slate-300 border border-slate-800 hover:border-slate-700 hover:text-white'
-            }`}
+            onClick={() => onFilterChange({ difficultyFilter: 'VERY_EASY' })}
+            className="px-2.5 py-1 bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-800 text-emerald-300 rounded text-[11px] font-mono transition-colors"
+            title="Filter by Very Easy difficulty only"
           >
-            {item.label}
+            🟢 Very Easy Only
           </button>
-        ))}
+          <button
+            onClick={() => onFilterChange({ minDaysOffline: 60, difficultyFilter: 'VERY_EASY' })}
+            className="px-2.5 py-1 bg-amber-950/80 hover:bg-amber-900 border border-amber-800 text-amber-300 rounded text-[11px] font-mono transition-colors"
+            title="Filter by ≥60d offline and Very Easy"
+          >
+            ⭐ Prime Hits (60d+ & Easy)
+          </button>
+          <button
+            onClick={onResetFilters}
+            className="px-2.5 py-1 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-300 rounded text-[11px] font-mono transition-colors"
+            title="Reset all filters"
+          >
+            Reset Filters
+          </button>
+        </div>
       </div>
 
       {/* Advanced Filters Grid */}

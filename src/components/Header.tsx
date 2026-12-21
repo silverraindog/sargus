@@ -1,5 +1,5 @@
 import React from 'react';
-import { Shield, Key, Crosshair, Bookmark, Search, History } from 'lucide-react';
+import { Shield, Key, Crosshair, Bookmark, Search, History, Globe } from 'lucide-react';
 import { PlayerProfile, BattleStats } from '../types/torn';
 import { formatStatNumber } from '../utils/ffscouter';
 import { AutoRefreshDropdown } from './AutoRefreshDropdown';
@@ -9,8 +9,8 @@ interface HeaderProps {
   onOpenKeyModal: () => void;
   playerProfile: PlayerProfile | null;
   playerStats: BattleStats | null;
-  activeTab: 'targets' | 'scanner' | 'bookmarks' | 'history';
-  setActiveTab: (tab: 'targets' | 'scanner' | 'bookmarks' | 'history') => void;
+  activeTab: 'targets' | 'scanner' | 'bookmarks' | 'history' | 'abroad';
+  setActiveTab: (tab: 'targets' | 'scanner' | 'bookmarks' | 'history' | 'abroad') => void;
   bookmarkCount: number;
   historyCount: number;
   autoRefreshInterval: number;
@@ -77,6 +77,17 @@ export const Header: React.FC<HeaderProps> = ({
             <span>Faction Scanner</span>
           </button>
 
+          <button
+            onClick={() => setActiveTab('abroad')}
+            className={`px-3 py-1.5 rounded-md transition-colors flex items-center gap-2 whitespace-nowrap ${
+              activeTab === 'abroad'
+                ? 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/30'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900'
+            }`}
+          >
+            <Globe className="w-4 h-4 text-indigo-400" />
+            <span>Abroad Stock</span>
+          </button>
 
           <button
             onClick={() => setActiveTab('bookmarks')}
