@@ -29,6 +29,7 @@ import {
   Calculator,
 } from 'lucide-react';
 import { AdvancedCargoCalculatorModal } from './AdvancedCargoCalculatorModal';
+import { AbroadFlightLedger } from './AbroadFlightLedger';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -63,7 +64,7 @@ import {
   formatFlightMinutes,
   getBestAbroadRuns,
 } from '../utils/travelPlanner';
-import { FlightSpeedMode, TravelPlannerConfig } from '../types/torn';
+import { FavoriteFlightRoute, FlightLogEntry, FlightSpeedMode, TravelPlannerConfig } from '../types/torn';
 
 interface AbroadStockTabProps {
   apiKey?: string;
@@ -80,6 +81,10 @@ interface AbroadStockTabProps {
   alertEvents: AbroadAlertEvent[];
   onClearAlertEvents: () => void;
   onPreviewAlertToast?: (event: AbroadAlertEvent) => void;
+  flightLogs?: FlightLogEntry[];
+  onUpdateFlightLogs?: (next: FlightLogEntry[]) => void;
+  favoriteRoutes?: FavoriteFlightRoute[];
+  onUpdateFavoriteRoutes?: (next: FavoriteFlightRoute[]) => void;
 }
 
 type TimeWindow = '168h' | '72h' | '24h';
@@ -194,6 +199,10 @@ export const AbroadStockTab: React.FC<AbroadStockTabProps> = ({
   alertEvents,
   onClearAlertEvents,
   onPreviewAlertToast,
+  flightLogs = [],
+  onUpdateFlightLogs,
+  favoriteRoutes = [],
+  onUpdateFavoriteRoutes,
 }) => {
   const items = stockData?.items || [];
   const countries = stockData?.countries || [];
@@ -211,8 +220,9 @@ export const AbroadStockTab: React.FC<AbroadStockTabProps> = ({
   const [timeWindow, setTimeWindow] = useState<TimeWindow>('168h');
   const [seriesMode, setSeriesMode] = useState<SeriesMode>('combined');
 
-  // Advanced Cargo Calculator Modal State
+  // Advanced Cargo Calculator Modal & Flight Ledger State
   const [isCargoModalOpen, setIsCargoModalOpen] = useState<boolean>(false);
+  const [showFlightLedger, setShowFlightLedger] = useState<boolean>(false);
 
   // Browser Notification & Threshold Alert Panel State
   const [showAlertsPanel, setShowAlertsPanel] = useState<boolean>(false);
@@ -642,6 +652,19 @@ export const AbroadStockTab: React.FC<AbroadStockTabProps> = ({
           )}
 
           <button
+            onClick={() => setShowFlightLedger((prev) => !prev)}
+            className={`px-3.5 py-2 rounded-xl font-mono text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
+              showFlightLedger
+                ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200'
+                : 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-200'
+            }`}
+            title="Flight Profit Ledger, Favorite Routes & ETA Signals"
+          >
+            <Plane className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Flight Ledger ({flightLogs.length})</span>
+          </button>
+
+          <button
             onClick={() => setIsCargoModalOpen(true)}
             className="px-3.5 py-2 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-300 rounded-xl font-mono text-xs font-bold flex items-center gap-1.5 transition-all"
             title="Advanced Cargo Profit & Luggage Calculator"
@@ -676,6 +699,22 @@ export const AbroadStockTab: React.FC<AbroadStockTabProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Flight Profit Ledger, Favorite Routes & ETA Predictions */}
+      {showFlightLedger && onUpdateFlightLogs && onUpdateFavoriteRoutes && (
+        <AbroadFlightLedger
+          items={items}
+          travelConfig={travelConfig}
+          flightLogs={flightLogs}
+          onUpdateFlightLogs={onUpdateFlightLogs}
+          favoriteRoutes={favoriteRoutes}
+          onUpdateFavoriteRoutes={onUpdateFavoriteRoutes}
+          onSelectItemInBrowser={(key) => {
+            setSelectedItemKey(key);
+            setShowFlightLedger(false);
+          }}
+        />
+      )}
 
       {/* Browser Notification & Stock Threshold Alerts Panel */}
       {showAlertsPanel && (

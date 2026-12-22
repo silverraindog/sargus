@@ -9,6 +9,7 @@ interface TargetGridProps {
   onSelectTarget: (target: InactiveTarget) => void;
   onToggleBookmark: (targetId: number) => void;
   onMarkAttacked: (targetId: number) => void;
+  compact?: boolean;
 }
 
 export const TargetGrid: React.FC<TargetGridProps> = ({
@@ -16,6 +17,7 @@ export const TargetGrid: React.FC<TargetGridProps> = ({
   onSelectTarget,
   onToggleBookmark,
   onMarkAttacked,
+  compact = false,
 }) => {
   const [copiedId, setCopiedId] = React.useState<number | null>(null);
 
@@ -27,7 +29,7 @@ export const TargetGrid: React.FC<TargetGridProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mb-6">
+    <div className={`grid grid-cols-1 md:grid-cols-2 ${compact ? 'lg:grid-cols-4 gap-2.5' : 'lg:grid-cols-3 gap-3'} mb-6`}>
       {targets.map((target) => {
         const diffStyle = getDifficultyBadgeStyle(target.ffScouter.difficulty);
         const ps = target.personalstats || {};
@@ -41,11 +43,11 @@ export const TargetGrid: React.FC<TargetGridProps> = ({
           <div
             key={target.player_id}
             onClick={() => onSelectTarget(target)}
-            className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-lg hover:border-slate-700 transition-all cursor-pointer flex flex-col justify-between group"
+            className={`bg-slate-900 border border-slate-800 rounded-xl ${compact ? 'p-3' : 'p-3.5'} shadow-lg hover:border-slate-700 transition-all cursor-pointer flex flex-col justify-between group`}
           >
             <div>
               {/* Card Header */}
-              <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-800">
+              <div className={`flex items-start justify-between gap-2.5 ${compact ? 'pb-2' : 'pb-2.5'} border-b border-slate-800`}>
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-center font-bold text-amber-400 text-base shrink-0">
                     {target.level}
@@ -115,7 +117,7 @@ export const TargetGrid: React.FC<TargetGridProps> = ({
               </div>
 
               {/* Stat breakdown box */}
-              <div className="bg-slate-950/80 p-3 rounded-lg border border-slate-800/80 font-mono text-xs space-y-1.5 mb-4">
+              <div className={`bg-slate-950/80 ${compact ? 'p-2 space-y-1 mb-2.5' : 'p-2.5 space-y-1.5 mb-3'} rounded-lg border border-slate-800/80 font-mono text-xs`}>
                 <div className="flex items-center justify-between">
                   <span className="text-slate-400">EST. BATTLE STATS:</span>
                   <span className="text-emerald-400 font-extrabold text-sm">

@@ -1,11 +1,66 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(ownerUid) {
+      return isSignedIn() && request.auth.uid == ownerUid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBackup(data) {
+      return data.keys().hasAll(['version', 'timestamp'])
+        && data.keys().hasOnly([
+          'version',
+          'timestamp',
+          'apiKey',
+          'bookmarks',
+          'tags',
+          'notes',
+          'attackHistory',
+          'abroadAlertRules',
+          'chainState',
+          'travelConfig',
+          'watchedFactions',
+          'flightLogs',
+          'favoriteRoutes',
+          'hospWatchIds',
+          'warMode',
+          'ownerUid',
+          'updatedAt'
+        ])
+        && data.version is number
+        && data.timestamp is number
+        && (!('apiKey' in data) || (data.apiKey is string && data.apiKey.size() <= 64))
+        && (!('bookmarks' in data) || (data.bookmarks is list && data.bookmarks.size() <= 300))
+        && (!('tags' in data) || data.tags is map)
+        && (!('notes' in data) || data.notes is map)
+        && (!('attackHistory' in data) || (data.attackHistory is list && data.attackHistory.size() <= 200))
+        && (!('abroadAlertRules' in data) || (data.abroadAlertRules is list && data.abroadAlertRules.size() <= 50))
+        && (!('watchedFactions' in data) || (data.watchedFactions is list && data.watchedFactions.size() <= 40))
+        && (!('flightLogs' in data) || (data.flightLogs is list && data.flightLogs.size() <= 200))
+        && (!('favoriteRoutes' in data) || (data.favoriteRoutes is list && data.favoriteRoutes.size() <= 50))
+        && (!('hospWatchIds' in data) || (data.hospWatchIds is list && data.hospWatchIds.size() <= 200))
+        && (!('warMode' in data) || data.warMode is bool)
+        && (!('ownerUid' in data) || data.ownerUid == request.auth.uid);
+    }
+
     match /users/{ownerUid} {
-      allow read, write: if request.auth != null && request.auth.uid == ownerUid;
-      
+      allow get: if isOwner(ownerUid) && isValidId(ownerUid);
+      allow create, update: if isOwner(ownerUid) && isValidId(ownerUid);
+      allow delete: if isOwner(ownerUid) && isValidId(ownerUid);
+
       match /backups/{backupId} {
-        allow read, write: if request.auth != null && request.auth.uid == ownerUid;
+        allow get: if isOwner(ownerUid) && isValidId(backupId);
+        allow list: if isOwner(ownerUid);
+        allow create: if isOwner(ownerUid) && isValidId(backupId) && isValidBackup(request.resource.data);
+        allow update: if isOwner(ownerUid) && isValidId(backupId) && isValidBackup(request.resource.data);
+        allow delete: if isOwner(ownerUid) && isValidId(backupId);
       }
     }
   }

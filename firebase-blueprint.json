@@ -1,39 +1,48 @@
 {
   "entities": {
     "UserProfile": {
-      "ownerUid": "string",
-      "email": "string",
-      "displayName": "string",
-      "apiKey": "string",
-      "updatedAt": "number"
+      "title": "UserProfile",
+      "description": "Authenticated Sargus Scouter user profile metadata",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 320 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["ownerUid"]
     },
     "UserBackup": {
-      "ownerUid": "string",
-      "version": "number",
-      "timestamp": "number",
-      "bookmarks": "array",
-      "tags": "map",
-      "notes": "map",
-      "attackHistory": "array",
-      "abroadAlertRules": "array",
-      "chainState": "map",
-      "travelConfig": "map"
+      "title": "UserBackup",
+      "description": "Synced user snapshot containing saved hits, tags, notes, history, alerts, watched factions, flight ledger, and route presets",
+      "type": "object",
+      "properties": {
+        "version": { "type": "number" },
+        "timestamp": { "type": "number" },
+        "apiKey": { "type": "string", "maxLength": 64 },
+        "bookmarks": { "type": "array" },
+        "tags": { "type": "object" },
+        "notes": { "type": "object" },
+        "attackHistory": { "type": "array" },
+        "abroadAlertRules": { "type": "array" },
+        "watchedFactions": { "type": "array" },
+        "flightLogs": { "type": "array" },
+        "favoriteRoutes": { "type": "array" },
+        "hospWatchIds": { "type": "array" },
+        "warMode": { "type": "boolean" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["version", "timestamp"]
     }
   },
   "firestore": {
-    "users/{ownerUid}": {
-      "schema": "UserProfile",
-      "allow": {
-        "read": "request.auth != null && request.auth.uid == ownerUid",
-        "write": "request.auth != null && request.auth.uid == ownerUid"
-      }
+    "/users/{ownerUid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user root document accessible only to the owning user"
     },
-    "users/{ownerUid}/backups/{backupId}": {
-      "schema": "UserBackup",
-      "allow": {
-        "read": "request.auth != null && request.auth.uid == ownerUid",
-        "write": "request.auth != null && request.auth.uid == ownerUid"
-      }
+    "/users/{ownerUid}/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/UserBackup" },
+      "description": "Synced backup snapshots accessible only to the owning user"
     }
   }
 }

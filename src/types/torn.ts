@@ -336,6 +336,45 @@ export interface ChainState {
   lastHitAt?: number;
 }
 
+export interface WatchedFaction {
+  factionId: number;
+  name: string;
+  tag?: string;
+  notes?: string;
+  addedAt: number;
+  lastScannedAt?: number;
+}
+
+export interface FlightLogEntry {
+  id: string;
+  timestamp: number;
+  countryCode: string;
+  countryName: string;
+  countryFlag: string;
+  itemName: string;
+  quantity: number;
+  buyPrice: number;
+  sellPrice: number;
+  roundTripMinutes: number;
+  totalProfit: number;
+  profitPerHour: number;
+  notes?: string;
+}
+
+export interface FavoriteFlightRoute {
+  id: string;
+  label: string;
+  countryCode: string;
+  countryName: string;
+  countryFlag: string;
+  itemName: string;
+  capacity: number;
+  defaultBuyPrice: number;
+  defaultSellPrice: number;
+  roundTripMinutes: number;
+  createdAt: number;
+}
+
 export interface UserBackupData {
   version: number;
   timestamp: number;
@@ -347,5 +386,9 @@ export interface UserBackupData {
   abroadAlertRules: AbroadAlertRule[];
   chainState?: Partial<ChainState>;
   travelConfig?: Partial<TravelPlannerConfig>;
+  watchedFactions?: WatchedFaction[];
+  flightLogs?: FlightLogEntry[];
+  favoriteRoutes?: FavoriteFlightRoute[];
+  hospWatchIds?: number[];
+  warMode?: boolean;
 }
-

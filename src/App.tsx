@@ -17,11 +17,20 @@ import { AttackHistoryTab } from './components/AttackHistoryTab';
 import { AutoCrawlerWidget } from './components/AutoCrawlerWidget';
 import { TargetDifficultyChart } from './components/TargetDifficultyChart';
 import { ChainRespectAnalytics } from './components/ChainRespectAnalytics';
+import { ChainRunBar } from './components/ChainRunBar';
+import { WarRoomPanel } from './components/WarRoomPanel';
 import { AbroadStockTab } from './components/AbroadStockTab';
 import { AbroadAlertToastContainer, GenericAlertToastContainer } from './components/AbroadAlertToast';
 import { ChainTimerWidget } from './components/ChainTimerWidget';
 import { BackupModal } from './components/BackupModal';
 import { formatBBCodeShare, formatDiscordShare } from './utils/combatScouting';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import {
+  auth,
+  saveCloudBackup,
+  subscribeToCloudBackup,
+  testFirestoreConnection,
+} from './services/firebaseService';
 
 import {
   AbroadAlertEvent,
@@ -30,11 +39,14 @@ import {
   AbroadStockResponse,
   AttackHistoryItem,
   BattleStats,
+  FavoriteFlightRoute,
   FilterOptions,
+  FlightLogEntry,
   GenericAlertToast,
   InactiveTarget,
   PlayerProfile,
   UserBackupData,
+  WatchedFaction,
 } from './types/torn';
 import {
   clearStoredApiKey,
@@ -66,6 +78,10 @@ const ABROAD_ALERT_RULES_KEY = 'sargus_abroad_alert_rules';
 const ABROAD_ALERT_EVENTS_KEY = 'sargus_abroad_alert_events';
 const PLAYER_ALERTS_KEY = 'sargus_player_alerts';
 const HOSP_WATCH_IDS_KEY = 'sargus_hosp_watch_ids';
+const WATCHED_FACTIONS_KEY = 'sargus_watched_factions';
+const FLIGHT_LOGS_KEY = 'sargus_flight_logs';
+const FAVORITE_ROUTES_KEY = 'sargus_favorite_routes';
+const WAR_MODE_KEY = 'sargus_war_mode';
 
 export default function App() {
   const [apiKey, setApiKey] = useState<string>(getStoredApiKey());
@@ -216,6 +232,64 @@ export default function App() {
 
   // Quick Filter for Chain Savers (In Torn & Okay)
   const [isChainSaversOnly, setIsChainSaversOnly] = useState<boolean>(false);
+
+  // War Mode (Compact layout + sticky Chain Run Bar)
+  const [warMode, setWarMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(WAR_MODE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  // Faction War Room watched factions
+  const [watchedFactions, setWatchedFactions] = useState<WatchedFaction[]>(() => {
+    try {
+      const saved = localStorage.getItem(WATCHED_FACTIONS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  // Abroad Flight Profit Ledger & Favorite Routes
+  const [flightLogs, setFlightLogs] = useState<FlightLogEntry[]>(() => {
+    try {
+      const saved = localStorage.getItem(FLIGHT_LOGS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  const [favoriteRoutes, setFavoriteRoutes] = useState<FavoriteFlightRoute[]>(() => {
+    try {
+      const saved = localStorage.getItem(FAVORITE_ROUTES_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+
+  // Silent Real-Time Firebase Cloud Auto-Sync
+  const [firebaseUser, setFirebaseUser] = useState<User | null>(auth.currentUser);
+  const [cloudSyncState, setCloudSyncState] = useState<'off' | 'syncing' | 'synced' | 'error'>('off');
+  const [lastCloudSyncAt, setLastCloudSyncAt] = useState<number | null>(null);
+  const isHydratingFromCloudRef = useRef<boolean>(false);
+  const lastCloudHashRef = useRef<string>('');
+  const initialCloudLoadDoneRef = useRef<boolean>(false);
 
   // Player Telemetry Alerts (Energy Full / Xanax Ready)
   const [playerAlerts, setPlayerAlerts] = useState<{ energyFull: boolean; xanaxReady: boolean }>(() => {
@@ -745,6 +819,7 @@ export default function App() {
       else if (e.key === '4') setActiveTab('bookmarks');
       else if (e.key === '5') setActiveTab('history');
       else if (e.key.toLowerCase() === 'c') setIsChainTimerOpen((prev) => !prev);
+      else if (e.key.toLowerCase() === 'w') setWarMode((prev) => !prev);
       else if (e.key.toLowerCase() === 'b') setIsBackupModalOpen((prev) => !prev);
       else if (e.key === '?') setIsShortcutsModalOpen((prev) => !prev);
       else if (e.key === '/') {
@@ -758,6 +833,149 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  // Persist War Mode, Watched Factions, Flight Logs, and Favorite Routes locally
+  useEffect(() => {
+    try {
+      localStorage.setItem(WAR_MODE_KEY, String(warMode));
+    } catch {
+      // ignore
+    }
+  }, [warMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WATCHED_FACTIONS_KEY, JSON.stringify(watchedFactions));
+    } catch {
+      // ignore
+    }
+  }, [watchedFactions]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FLIGHT_LOGS_KEY, JSON.stringify(flightLogs));
+    } catch {
+      // ignore
+    }
+  }, [flightLogs]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FAVORITE_ROUTES_KEY, JSON.stringify(favoriteRoutes));
+    } catch {
+      // ignore
+    }
+  }, [favoriteRoutes]);
+
+  // Startup Firestore connectivity check & Auth subscription
+  useEffect(() => {
+    testFirestoreConnection();
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        setCloudSyncState('off');
+        initialCloudLoadDoneRef.current = false;
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Live Firestore listener (read-only inside onSnapshot; never writes back inside callback)
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return;
+    setCloudSyncState('syncing');
+    const unsubscribe = subscribeToCloudBackup(
+      uid,
+      (backup, meta) => {
+        if (meta.hasPendingWrites) return;
+        if (backup && (!initialCloudLoadDoneRef.current || !meta.fromCache)) {
+          const remoteHash = JSON.stringify({
+            bookmarks: backup.bookmarks || [],
+            tags: backup.tags || {},
+            notes: backup.notes || {},
+            attackHistory: (backup.attackHistory || []).slice(0, 200),
+            abroadAlertRules: backup.abroadAlertRules || [],
+            watchedFactions: backup.watchedFactions || [],
+            flightLogs: backup.flightLogs || [],
+            favoriteRoutes: backup.favoriteRoutes || [],
+            hospWatchIds: backup.hospWatchIds || [],
+            warMode: Boolean(backup.warMode),
+          });
+          if (remoteHash !== lastCloudHashRef.current) {
+            isHydratingFromCloudRef.current = true;
+            lastCloudHashRef.current = remoteHash;
+            handleRestoreBackup(backup);
+            window.setTimeout(() => {
+              isHydratingFromCloudRef.current = false;
+            }, 250);
+          }
+          setLastCloudSyncAt(backup.timestamp || Date.now());
+        }
+        initialCloudLoadDoneRef.current = true;
+        setCloudSyncState('synced');
+      },
+      () => {
+        initialCloudLoadDoneRef.current = true;
+        setCloudSyncState('error');
+      }
+    );
+    return unsubscribe;
+  }, [firebaseUser?.uid]);
+
+  // Debounced silent auto-save when signed in (skips no-op writes and hydration loops)
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid || !initialCloudLoadDoneRef.current || isHydratingFromCloudRef.current) return;
+
+    const currentSnapshotObj = {
+      bookmarks: bookmarkedIds,
+      tags: tagsMap,
+      notes: notesMap,
+      attackHistory: attackHistory.slice(0, 200),
+      abroadAlertRules,
+      watchedFactions,
+      flightLogs: flightLogs.slice(0, 200),
+      favoriteRoutes: favoriteRoutes.slice(0, 50),
+      hospWatchIds,
+      warMode,
+    };
+    const nextHash = JSON.stringify(currentSnapshotObj);
+    if (nextHash === lastCloudHashRef.current) return;
+
+    const timer = window.setTimeout(async () => {
+      if (isHydratingFromCloudRef.current) return;
+      setCloudSyncState('syncing');
+      const ok = await saveCloudBackup(uid, {
+        version: 2,
+        timestamp: Date.now(),
+        apiKey,
+        ...currentSnapshotObj,
+      });
+      if (ok) {
+        lastCloudHashRef.current = nextHash;
+        setLastCloudSyncAt(Date.now());
+        setCloudSyncState('synced');
+      } else {
+        setCloudSyncState('error');
+      }
+    }, 2000);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    firebaseUser?.uid,
+    apiKey,
+    bookmarkedIds,
+    tagsMap,
+    notesMap,
+    attackHistory,
+    abroadAlertRules,
+    watchedFactions,
+    flightLogs,
+    favoriteRoutes,
+    hospWatchIds,
+    warMode,
+  ]);
 
   // Load player profile & initialize targets
   const loadProfileAndTargets = async (key: string) => {
@@ -1138,6 +1356,26 @@ export default function App() {
       setAbroadAlertRules(backup.abroadAlertRules);
       localStorage.setItem(ABROAD_ALERT_RULES_KEY, JSON.stringify(backup.abroadAlertRules));
     }
+    if (backup.watchedFactions && Array.isArray(backup.watchedFactions)) {
+      setWatchedFactions(backup.watchedFactions);
+      localStorage.setItem(WATCHED_FACTIONS_KEY, JSON.stringify(backup.watchedFactions));
+    }
+    if (backup.flightLogs && Array.isArray(backup.flightLogs)) {
+      setFlightLogs(backup.flightLogs);
+      localStorage.setItem(FLIGHT_LOGS_KEY, JSON.stringify(backup.flightLogs));
+    }
+    if (backup.favoriteRoutes && Array.isArray(backup.favoriteRoutes)) {
+      setFavoriteRoutes(backup.favoriteRoutes);
+      localStorage.setItem(FAVORITE_ROUTES_KEY, JSON.stringify(backup.favoriteRoutes));
+    }
+    if (backup.hospWatchIds && Array.isArray(backup.hospWatchIds)) {
+      setHospWatchIds(backup.hospWatchIds);
+      localStorage.setItem(HOSP_WATCH_IDS_KEY, JSON.stringify(backup.hospWatchIds));
+    }
+    if (typeof backup.warMode === 'boolean') {
+      setWarMode(backup.warMode);
+      localStorage.setItem(WAR_MODE_KEY, String(backup.warMode));
+    }
     if (backup.apiKey && !apiKey) {
       handleSaveKey(backup.apiKey);
     }
@@ -1272,6 +1510,9 @@ export default function App() {
           isChainTimerOpen={isChainTimerOpen}
           onOpenBackupModal={() => setIsBackupModalOpen(true)}
           onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
+          isWarMode={warMode}
+          onToggleWarMode={() => setWarMode((prev) => !prev)}
+          cloudSyncState={cloudSyncState}
         />
 
         {/* Animated Floating Toast Stack for Triggered Abroad Stock Alerts */}
@@ -1294,7 +1535,7 @@ export default function App() {
           onDismiss={dismissGenericToast}
         />
 
-        <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        <main className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 ${warMode ? 'py-4 pb-28' : 'py-6'}`}>
           {/* Authenticated Player Overview Card */}
           <PlayerProfileCard
             profile={playerProfile}
@@ -1367,19 +1608,23 @@ export default function App() {
                 isChainSaversOnly={isChainSaversOnly}
               />
 
-              <ChainRespectAnalytics
-                targets={filteredTargets}
-                onSelectTarget={(t) => setSelectedTarget(t)}
-                onFilterByFaction={(name) =>
-                  setFilters((prev) => ({
-                    ...prev,
-                    searchQuery:
-                      name === 'No Faction' || prev.searchQuery === name ? '' : name,
-                  }))
-                }
-              />
+              {!warMode && (
+                <>
+                  <ChainRespectAnalytics
+                    targets={filteredTargets}
+                    onSelectTarget={(t) => setSelectedTarget(t)}
+                    onFilterByFaction={(name) =>
+                      setFilters((prev) => ({
+                        ...prev,
+                        searchQuery:
+                          name === 'No Faction' || prev.searchQuery === name ? '' : name,
+                      }))
+                    }
+                  />
 
-              <TargetDifficultyChart targets={filteredTargets} />
+                  <TargetDifficultyChart targets={filteredTargets} />
+                </>
+              )}
 
               {viewMode === 'table' ? (
                 <TargetTable
@@ -1388,6 +1633,7 @@ export default function App() {
                   onToggleBookmark={handleToggleBookmark}
                   onMarkAttacked={handleMarkAttacked}
                   targetRecordsMap={targetRecordsMap}
+                  compact={warMode}
                 />
               ) : (
                 <TargetGrid
@@ -1395,18 +1641,28 @@ export default function App() {
                   onSelectTarget={(t) => setSelectedTarget(t)}
                   onToggleBookmark={handleToggleBookmark}
                   onMarkAttacked={handleMarkAttacked}
+                  compact={warMode}
                 />
               )}
             </>
           )}
 
-          {/* Tab 2: Faction Scanner */}
+          {/* Tab 2: Faction Scanner & War Room */}
           {activeTab === 'scanner' && (
-            <FactionScannerModal
-              apiKey={apiKey}
-              playerStats={playerStats}
-              onAddTargets={handleAddScannedTargets}
-            />
+            <div className="space-y-6">
+              <WarRoomPanel
+                apiKey={apiKey}
+                playerStats={playerStats}
+                watchedFactions={watchedFactions}
+                onUpdateWatchedFactions={setWatchedFactions}
+                onAddTargets={handleAddScannedTargets}
+              />
+              <FactionScannerModal
+                apiKey={apiKey}
+                playerStats={playerStats}
+                onAddTargets={handleAddScannedTargets}
+              />
+            </div>
           )}
 
           {/* Tab 3: Saved Targets Queue */}
@@ -1446,6 +1702,10 @@ export default function App() {
               alertEvents={abroadAlertEvents}
               onClearAlertEvents={() => setAbroadAlertEvents([])}
               onPreviewAlertToast={(ev) => handlePushAlertToasts([ev])}
+              flightLogs={flightLogs}
+              onUpdateFlightLogs={setFlightLogs}
+              favoriteRoutes={favoriteRoutes}
+              onUpdateFavoriteRoutes={setFavoriteRoutes}
             />
           )}
 
@@ -1500,6 +1760,18 @@ export default function App() {
         apiKey={apiKey}
       />
 
+      {/* Live Chain Run Bar (War Mode) */}
+      <ChainRunBar
+        targets={filteredTargets}
+        isActive={warMode}
+        onClose={() => setWarMode(false)}
+        onMarkAttacked={handleMarkAttacked}
+        onSelectTarget={(t) => setSelectedTarget(t)}
+        chainCount={chainCount}
+        onChainCountChange={setChainCount}
+        apiKey={apiKey}
+      />
+
       {/* Storage and Cloud Backup Modal */}
       <BackupModal
         isOpen={isBackupModalOpen}
@@ -1510,6 +1782,13 @@ export default function App() {
         notes={notesMap}
         attackHistory={attackHistory}
         abroadAlertRules={abroadAlertRules}
+        watchedFactions={watchedFactions}
+        flightLogs={flightLogs}
+        favoriteRoutes={favoriteRoutes}
+        hospWatchIds={hospWatchIds}
+        warMode={warMode}
+        cloudSyncState={cloudSyncState}
+        lastCloudSyncAt={lastCloudSyncAt}
         onRestoreBackup={handleRestoreBackup}
       />
 
@@ -1544,6 +1823,7 @@ export default function App() {
                 ['4', 'Saved Hits queue'],
                 ['5', 'Attack History tab'],
                 ['C', 'Toggle Live Chain Timer'],
+                ['W', 'Toggle War Mode & Chain Run Bar'],
                 ['B', 'Open Backup & Sync'],
                 ['/', 'Focus search input'],
                 ['?', 'Toggle this shortcuts legend'],

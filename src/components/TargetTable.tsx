@@ -10,6 +10,7 @@ interface TargetTableProps {
   onToggleBookmark: (targetId: number) => void;
   onMarkAttacked: (targetId: number) => void;
   targetRecordsMap?: Record<number, { wins: number; losses: number; total: number; lastResult?: string }>;
+  compact?: boolean;
 }
 
 export const TargetTable: React.FC<TargetTableProps> = ({
@@ -18,6 +19,7 @@ export const TargetTable: React.FC<TargetTableProps> = ({
   onToggleBookmark,
   onMarkAttacked,
   targetRecordsMap,
+  compact = false,
 }) => {
   const [copiedId, setCopiedId] = React.useState<number | null>(null);
 
@@ -73,7 +75,7 @@ export const TargetTable: React.FC<TargetTableProps> = ({
                   className="hover:bg-slate-800/50 transition-colors cursor-pointer group"
                 >
                   {/* Target Player Column */}
-                  <td className="py-3 px-4">
+                  <td className={compact ? 'py-1.5 px-3' : 'py-2.5 px-4'}>
                     <div className="flex items-center gap-3">
                       <button
                         onClick={(e) => {
@@ -141,7 +143,7 @@ export const TargetTable: React.FC<TargetTableProps> = ({
                   </td>
 
                   {/* Status & Location Column */}
-                  <td className="py-3 px-3">
+                  <td className={compact ? 'py-1.5 px-2.5' : 'py-2.5 px-3'}>
                     <div className="space-y-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {isHospital && (
@@ -201,31 +203,35 @@ export const TargetTable: React.FC<TargetTableProps> = ({
                   </td>
 
                   {/* Offline Time */}
-                  <td className="py-3 px-3">
+                  <td className={compact ? 'py-1.5 px-2.5' : 'py-2.5 px-3'}>
                     <div className="font-bold text-amber-400 text-xs">
                       {target.daysOffline} days
                     </div>
-                    <div className="text-[10px] text-slate-500">
-                      {target.last_action.relative || `${target.daysOffline}d ago`}
-                    </div>
+                    {!compact && (
+                      <div className="text-[10px] text-slate-500">
+                        {target.last_action.relative || `${target.daysOffline}d ago`}
+                      </div>
+                    )}
                   </td>
 
                   {/* Estimated Battle Stats */}
-                  <td className="py-3 px-3">
+                  <td className={compact ? 'py-1.5 px-2.5' : 'py-2.5 px-3'}>
                     <div className="font-bold text-slate-200">
                       ~{formatStatNumber(target.ffScouter.estimatedTotalStats)} <span className="text-slate-500 font-normal">BS</span>
                     </div>
-                    <div className="text-[10px] text-slate-500">
-                      Range: {formatStatNumber(target.ffScouter.minEstStats)} - {formatStatNumber(target.ffScouter.maxEstStats)}
-                    </div>
+                    {!compact && (
+                      <div className="text-[10px] text-slate-500">
+                        Range: {formatStatNumber(target.ffScouter.minEstStats)} - {formatStatNumber(target.ffScouter.maxEstStats)}
+                      </div>
+                    )}
                   </td>
 
                   {/* Difficulty Badge */}
-                  <td className="py-3 px-3">
-                    <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-bold ${diffStyle.badgeBg}`}>
+                  <td className={compact ? 'py-1.5 px-2.5' : 'py-2.5 px-3'}>
+                    <div className={`inline-flex items-center gap-1.5 ${compact ? 'px-2 py-0.5 text-[11px]' : 'px-2.5 py-1 text-xs'} rounded-md border font-bold ${diffStyle.badgeBg}`}>
                       <span>{target.ffScouter.difficultyLabel}</span>
                     </div>
-                    <div className="mt-1 flex items-center gap-1.5 text-[10px] font-mono">
+                    <div className={`${compact ? 'inline-flex ml-1.5' : 'mt-1 flex'} items-center gap-1.5 text-[10px] font-mono`}>
                       {(() => {
                         const respect = calculateChainRespect(target);
                         return (
@@ -238,7 +244,7 @@ export const TargetTable: React.FC<TargetTableProps> = ({
                   </td>
 
                   {/* Direct Attack Button (Key requirement: "an attack button that redirects to the user the person is attacking") */}
-                  <td className="py-3 px-4 text-right">
+                  <td className={`${compact ? 'py-1.5 px-3' : 'py-2.5 px-4'} text-right`}>
                     <div className="flex items-center justify-end gap-2">
                       <button
                         onClick={(e) => handleCopyLink(target, e)}

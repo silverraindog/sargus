@@ -1,5 +1,5 @@
 import React from 'react';
-import { Shield, Key, Crosshair, Bookmark, Search, History, Globe, Timer, Cloud, Keyboard } from 'lucide-react';
+import { Shield, Key, Crosshair, Bookmark, Search, History, Globe, Timer, Cloud, Keyboard, Flame } from 'lucide-react';
 import { PlayerProfile, BattleStats } from '../types/torn';
 import { formatStatNumber } from '../utils/ffscouter';
 import { AutoRefreshDropdown } from './AutoRefreshDropdown';
@@ -24,6 +24,9 @@ interface HeaderProps {
   isChainTimerOpen?: boolean;
   onOpenBackupModal?: () => void;
   onOpenShortcutsModal?: () => void;
+  isWarMode?: boolean;
+  onToggleWarMode?: () => void;
+  cloudSyncState?: 'off' | 'syncing' | 'synced' | 'error';
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -46,6 +49,9 @@ export const Header: React.FC<HeaderProps> = ({
   isChainTimerOpen = false,
   onOpenBackupModal,
   onOpenShortcutsModal,
+  isWarMode = false,
+  onToggleWarMode,
+  cloudSyncState = 'off',
 }) => {
   return (
     <header className="border-b border-slate-800 bg-slate-950/90 backdrop-blur-md sticky top-0 z-40 w-full">
@@ -164,14 +170,49 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           )}
 
+          {/* War Mode / Live Chain Run Toggle */}
+          {onToggleWarMode && (
+            <button
+              onClick={onToggleWarMode}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                isWarMode
+                  ? 'bg-red-600/25 hover:bg-red-600/35 border-red-400/70 text-red-200 shadow-md shadow-red-950/60'
+                  : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+              }`}
+              title="Toggle compact War Mode & One-Click Chain Run Bar (W)"
+            >
+              <Flame className={`w-3.5 h-3.5 ${isWarMode ? 'text-amber-300 animate-pulse' : 'text-red-400'}`} />
+              <span className="hidden sm:inline">WAR</span>
+            </button>
+          )}
+
           {/* Cloud Backup & Sync Trigger */}
           {onOpenBackupModal && (
             <button
               onClick={onOpenBackupModal}
-              className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-indigo-500/50 text-slate-300 hover:text-indigo-300 transition-colors"
-              title="Backup, cloud sync, and export/import data (B)"
+              className="relative p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-indigo-500/50 text-slate-300 hover:text-indigo-300 transition-colors cursor-pointer"
+              title={
+                cloudSyncState === 'synced'
+                  ? 'Cloud auto-sync active — click to manage (B)'
+                  : cloudSyncState === 'syncing'
+                  ? 'Syncing changes to Firestore cloud… (B)'
+                  : cloudSyncState === 'error'
+                  ? 'Cloud sync issue — click to inspect (B)'
+                  : 'Backup, cloud sync, and export/import data (B)'
+              }
             >
-              <Cloud className="w-4 h-4 text-indigo-400" />
+              <Cloud className={`w-4 h-4 ${cloudSyncState === 'synced' ? 'text-emerald-400' : cloudSyncState === 'error' ? 'text-rose-400' : 'text-indigo-400'}`} />
+              {cloudSyncState !== 'off' && (
+                <span
+                  className={`absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full border border-slate-950 ${
+                    cloudSyncState === 'synced'
+                      ? 'bg-emerald-400'
+                      : cloudSyncState === 'syncing'
+                      ? 'bg-amber-400 animate-pulse'
+                      : 'bg-rose-400'
+                  }`}
+                />
+              )}
             </button>
           )}
 

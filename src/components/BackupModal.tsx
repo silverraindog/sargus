@@ -15,7 +15,14 @@ import {
   LogOut,
   UserCheck,
 } from 'lucide-react';
-import { AbroadAlertRule, AttackHistoryItem, UserBackupData } from '../types/torn';
+import {
+  AbroadAlertRule,
+  AttackHistoryItem,
+  FavoriteFlightRoute,
+  FlightLogEntry,
+  UserBackupData,
+  WatchedFaction,
+} from '../types/torn';
 import { safeFetchJson } from '../utils/apiClient';
 import { auth, signInWithGoogle, logOutUser, saveCloudBackup, loadCloudBackup } from '../services/firebaseService';
 import { onAuthStateChanged, User } from 'firebase/auth';
@@ -29,6 +36,13 @@ interface BackupModalProps {
   notes: Record<number, string>;
   attackHistory: AttackHistoryItem[];
   abroadAlertRules: AbroadAlertRule[];
+  watchedFactions?: WatchedFaction[];
+  flightLogs?: FlightLogEntry[];
+  favoriteRoutes?: FavoriteFlightRoute[];
+  hospWatchIds?: number[];
+  warMode?: boolean;
+  cloudSyncState?: 'off' | 'syncing' | 'synced' | 'error';
+  lastCloudSyncAt?: number | null;
   onRestoreBackup: (backup: UserBackupData) => void;
 }
 
@@ -41,6 +55,13 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   notes,
   attackHistory,
   abroadAlertRules,
+  watchedFactions = [],
+  flightLogs = [],
+  favoriteRoutes = [],
+  hospWatchIds = [],
+  warMode = false,
+  cloudSyncState = 'off',
+  lastCloudSyncAt = null,
   onRestoreBackup,
 }) => {
   const [loading, setLoading] = useState<boolean>(false);
@@ -60,7 +81,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   if (!isOpen) return null;
 
   const currentPayload: UserBackupData = {
-    version: 1,
+    version: 2,
     timestamp: Date.now(),
     apiKey,
     bookmarks,
@@ -68,6 +89,11 @@ export const BackupModal: React.FC<BackupModalProps> = ({
     notes,
     attackHistory,
     abroadAlertRules,
+    watchedFactions,
+    flightLogs,
+    favoriteRoutes,
+    hospWatchIds,
+    warMode,
   };
 
   const handleGoogleLogin = async () => {
@@ -342,12 +368,35 @@ export const BackupModal: React.FC<BackupModalProps> = ({
 
           {/* Cloud Server / Firestore Backup Sync */}
           <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 space-y-3">
-            <div className="text-[10px] text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-              <Cloud className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Firestore Cloud Sync (Cross-Device Sync)</span>
+            <div className="text-[10px] text-slate-400 uppercase tracking-wider flex items-center justify-between gap-1.5">
+              <span className="flex items-center gap-1.5">
+                <Cloud className="w-3.5 h-3.5 text-indigo-400" />
+                <span>Firestore Cloud Sync (Auto-Sync Enabled)</span>
+              </span>
+              {currentUser && (
+                <span
+                  className={`text-[10px] font-bold ${
+                    cloudSyncState === 'synced'
+                      ? 'text-emerald-400'
+                      : cloudSyncState === 'syncing'
+                      ? 'text-amber-300'
+                      : cloudSyncState === 'error'
+                      ? 'text-rose-400'
+                      : 'text-slate-400'
+                  }`}
+                >
+                  {cloudSyncState === 'synced'
+                    ? `● Synced${lastCloudSyncAt ? ` ${new Date(lastCloudSyncAt).toLocaleTimeString()}` : ''}`
+                    : cloudSyncState === 'syncing'
+                    ? '● Syncing…'
+                    : cloudSyncState === 'error'
+                    ? '● Sync Error'
+                    : '● Ready'}
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-slate-400">
-              Securely back up your saved hits, attack history, and alert rules to your authenticated Google account in Firestore.
+              When signed in, changes to saved hits, notes, history, watched factions, flight ledger, and route presets auto-sync silently across your devices.
             </p>
 
             <div className="flex flex-wrap gap-2">
