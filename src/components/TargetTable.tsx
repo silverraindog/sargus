@@ -2,7 +2,7 @@ import React from 'react';
 import { ExternalLink, Swords, Bookmark, Copy, Check, AlertTriangle, DollarSign, Zap, ShieldAlert } from 'lucide-react';
 import { InactiveTarget } from '../types/torn';
 import { formatStatNumber, getDifficultyBadgeStyle, getCountryFlag } from '../utils/ffscouter';
-import { calculateEstimatedMug, getHospitalStatus } from '../utils/combatScouting';
+import { calculateEstimatedMug, getHospitalStatus, calculateChainRespect } from '../utils/combatScouting';
 
 interface TargetTableProps {
   targets: InactiveTarget[];
@@ -225,10 +225,15 @@ export const TargetTable: React.FC<TargetTableProps> = ({
                     <div className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs font-bold ${diffStyle.badgeBg}`}>
                       <span>{target.ffScouter.difficultyLabel}</span>
                     </div>
-                    <div className="text-[10px] text-slate-500 mt-0.5">
-                      {target.ffScouter.estimatedFFMultiplier > 0
-                        ? `Est. Respect: ${target.ffScouter.estimatedFFMultiplier}x`
-                        : 'Unavailable'}
+                    <div className="mt-1 flex items-center gap-1.5 text-[10px] font-mono">
+                      {(() => {
+                        const respect = calculateChainRespect(target);
+                        return (
+                          <span className={`px-1.5 py-0.5 rounded font-bold border ${respect.badgeBg}`}>
+                            {respect.label}
+                          </span>
+                        );
+                      })()}
                     </div>
                   </td>
 

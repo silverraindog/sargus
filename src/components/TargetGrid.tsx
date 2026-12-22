@@ -2,7 +2,7 @@ import React from 'react';
 import { ExternalLink, Swords, Bookmark, Copy, Check, ShieldAlert, Award, Clock, DollarSign, Zap } from 'lucide-react';
 import { InactiveTarget } from '../types/torn';
 import { formatStatNumber, getDifficultyBadgeStyle, getCountryFlag } from '../utils/ffscouter';
-import { calculateEstimatedMug, getHospitalStatus } from '../utils/combatScouting';
+import { calculateEstimatedMug, getHospitalStatus, calculateChainRespect } from '../utils/combatScouting';
 
 interface TargetGridProps {
   targets: InactiveTarget[];
@@ -121,6 +121,17 @@ export const TargetGrid: React.FC<TargetGridProps> = ({
                   <span className="text-emerald-400 font-extrabold text-sm">
                     ~{formatStatNumber(target.ffScouter.estimatedTotalStats)} BS
                   </span>
+                </div>
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="text-slate-500">Chain Respect:</span>
+                  {(() => {
+                    const respect = calculateChainRespect(target);
+                    return (
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${respect.badgeBg}`}>
+                        {respect.label}
+                      </span>
+                    );
+                  })()}
                 </div>
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="text-slate-500">Mug Potential:</span>

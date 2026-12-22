@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { InactiveTarget } from '../types/torn';
 import { formatStatNumber, getDifficultyBadgeStyle, getCountryFlag } from '../utils/ffscouter';
-import { calculateEstimatedMug, getHospitalStatus } from '../utils/combatScouting';
+import { calculateEstimatedMug, getHospitalStatus, calculateChainRespect } from '../utils/combatScouting';
 
 export interface TargetRecordSummary {
   wins: number;
@@ -383,9 +383,19 @@ export const BookmarksDrawer: React.FC<BookmarksDrawerProps> = ({
                         {mug.label}
                       </span>
                     </span>
-                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${diffStyle.badgeBg}`}>
-                      {target.ffScouter.difficultyLabel}
-                    </span>
+                    <div className="flex flex-col items-end gap-1">
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${diffStyle.badgeBg}`}>
+                        {target.ffScouter.difficultyLabel}
+                      </span>
+                      {(() => {
+                        const respect = calculateChainRespect(target);
+                        return (
+                          <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold border ${respect.badgeBg}`}>
+                            {respect.label}
+                          </span>
+                        );
+                      })()}
+                    </div>
                   </div>
 
                   {/* Inline Tag Quick-Edit */}

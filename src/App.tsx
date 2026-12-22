@@ -16,6 +16,7 @@ import { BookmarksDrawer } from './components/BookmarksDrawer';
 import { AttackHistoryTab } from './components/AttackHistoryTab';
 import { AutoCrawlerWidget } from './components/AutoCrawlerWidget';
 import { TargetDifficultyChart } from './components/TargetDifficultyChart';
+import { ChainRespectAnalytics } from './components/ChainRespectAnalytics';
 import { AbroadStockTab } from './components/AbroadStockTab';
 import { AbroadAlertToastContainer, GenericAlertToastContainer } from './components/AbroadAlertToast';
 import { ChainTimerWidget } from './components/ChainTimerWidget';
@@ -1364,6 +1365,18 @@ export default function App() {
                 onCopyBBCode={handleCopyBBCode}
                 onToggleChainSaversOnly={() => setIsChainSaversOnly((prev) => !prev)}
                 isChainSaversOnly={isChainSaversOnly}
+              />
+
+              <ChainRespectAnalytics
+                targets={filteredTargets}
+                onSelectTarget={(t) => setSelectedTarget(t)}
+                onFilterByFaction={(name) =>
+                  setFilters((prev) => ({
+                    ...prev,
+                    searchQuery:
+                      name === 'No Faction' || prev.searchQuery === name ? '' : name,
+                  }))
+                }
               />
 
               <TargetDifficultyChart targets={filteredTargets} />

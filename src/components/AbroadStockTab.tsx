@@ -26,7 +26,9 @@ import {
   ExternalLink,
   Flame,
   Sparkles,
+  Calculator,
 } from 'lucide-react';
+import { AdvancedCargoCalculatorModal } from './AdvancedCargoCalculatorModal';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -208,6 +210,9 @@ export const AbroadStockTab: React.FC<AbroadStockTabProps> = ({
   const [selectedItemKey, setSelectedItemKey] = useState<string | null>(null);
   const [timeWindow, setTimeWindow] = useState<TimeWindow>('168h');
   const [seriesMode, setSeriesMode] = useState<SeriesMode>('combined');
+
+  // Advanced Cargo Calculator Modal State
+  const [isCargoModalOpen, setIsCargoModalOpen] = useState<boolean>(false);
 
   // Browser Notification & Threshold Alert Panel State
   const [showAlertsPanel, setShowAlertsPanel] = useState<boolean>(false);
@@ -635,6 +640,15 @@ export const AbroadStockTab: React.FC<AbroadStockTabProps> = ({
               <span>Add Key for Profit</span>
             </button>
           )}
+
+          <button
+            onClick={() => setIsCargoModalOpen(true)}
+            className="px-3.5 py-2 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/40 text-indigo-300 rounded-xl font-mono text-xs font-bold flex items-center gap-1.5 transition-all"
+            title="Advanced Cargo Profit & Luggage Calculator"
+          >
+            <Calculator className="w-3.5 h-3.5" />
+            <span>Cargo Calculator</span>
+          </button>
 
           <button
             onClick={() => setShowAlertsPanel((prev) => !prev)}
@@ -1772,6 +1786,13 @@ export const AbroadStockTab: React.FC<AbroadStockTabProps> = ({
           </p>
         </div>
       )}
+      <AdvancedCargoCalculatorModal
+        isOpen={isCargoModalOpen}
+        onClose={() => setIsCargoModalOpen(false)}
+        items={items}
+        defaultCapacity={travelConfig.capacity}
+        defaultSpeedMode={travelConfig.flightSpeedMode}
+      />
     </div>
   );
 };

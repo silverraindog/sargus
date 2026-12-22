@@ -153,3 +153,26 @@ export function formatBBCodeShare(targets: InactiveTarget[], title = 'Sargus Ina
   lines.push('[/table]');
   return lines.join('\n');
 }
+
+export function calculateChainRespect(target: InactiveTarget): { respect: number; label: string; badgeBg: string } {
+  const level = target.level || 1;
+  const isInFaction = Boolean(target.faction && target.faction.faction_id);
+  const ffMult = target.ffScouter?.estimatedFFMultiplier || 1.0;
+
+  const factionBonus = isInFaction ? 1.3 : 1.0;
+  const respect = Number(Math.max(0.5, (0.5 + (level / 9.0) * factionBonus * Math.min(3.0, ffMult))).toFixed(2));
+
+  let badgeBg = 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+  if (respect >= 3.0) {
+    badgeBg = 'bg-purple-500/20 text-purple-300 border-purple-500/40';
+  } else if (respect >= 2.0) {
+    badgeBg = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40';
+  }
+
+  return {
+    respect,
+    label: `${respect.toFixed(2)} rep`,
+    badgeBg,
+  };
+}
+

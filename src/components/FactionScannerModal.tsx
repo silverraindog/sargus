@@ -5,7 +5,7 @@ import { scanFactionMembers } from '../services/tornApi';
 import { PRESET_INACTIVE_FACTIONS } from '../data/inactivePresets';
 import { calculateDaysOffline, calculateFFScouterEstimate, formatStatNumber, getDifficultyBadgeStyle } from '../utils/ffscouter';
 import { safeFetchJson } from '../utils/apiClient';
-import { getHospitalStatus, formatDiscordShare } from '../utils/combatScouting';
+import { getHospitalStatus, formatDiscordShare, calculateChainRespect } from '../utils/combatScouting';
 
 interface FactionScannerModalProps {
   apiKey: string;
@@ -297,10 +297,18 @@ export const FactionScannerModal: React.FC<FactionScannerModalProps> = ({
                             <span>{m.name}</span>
                             <span className="text-[10px] text-slate-500">#{m.player_id}</span>
                           </div>
-                          <div className="text-[10px] text-slate-400 flex items-center gap-1.5">
+                          <div className="text-[10px] text-slate-400 flex items-center gap-1.5 flex-wrap">
                             <span>~{formatStatNumber(m.ffScouter.estimatedTotalStats)} BS</span>
                             <span>·</span>
                             <span className="text-emerald-400 font-bold">{m.ffScouter.difficultyLabel}</span>
+                            {(() => {
+                              const respect = calculateChainRespect(m);
+                              return (
+                                <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold border ${respect.badgeBg}`}>
+                                  {respect.label}
+                                </span>
+                              );
+                            })()}
                           </div>
                         </div>
                       </div>
