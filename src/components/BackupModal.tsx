@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Cloud,
   CloudUpload,
@@ -10,11 +10,15 @@ import {
   AlertCircle,
   Database,
   Lock,
-  RefreshCw,
   HardDrive,
+  LogIn,
+  LogOut,
+  UserCheck,
 } from 'lucide-react';
 import { AbroadAlertRule, AttackHistoryItem, UserBackupData } from '../types/torn';
 import { safeFetchJson } from '../utils/apiClient';
+import { auth, signInWithGoogle, logOutUser, saveCloudBackup, loadCloudBackup } from '../services/firebaseService';
+import { onAuthStateChanged, User } from 'firebase/auth';
 
 interface BackupModalProps {
   isOpen: boolean;
@@ -44,6 +48,14 @@ export const BackupModal: React.FC<BackupModalProps> = ({
     null
   );
   const [serverBackupPreview, setServerBackupPreview] = useState<UserBackupData | null>(null);
+  const [currentUser, setCurrentUser] = useState<User | null>(auth.currentUser);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+    });
+    return () => unsub();
+  }, []);
 
   if (!isOpen) return null;
 
@@ -56,6 +68,88 @@ export const BackupModal: React.FC<BackupModalProps> = ({
     notes,
     attackHistory,
     abroadAlertRules,
+  };
+
+  const handleGoogleLogin = async () => {
+    setLoading(true);
+    setStatusMsg(null);
+    try {
+      const user = await signInWithGoogle();
+      setCurrentUser(user);
+      setStatusMsg({
+        type: 'success',
+        text: `Successfully signed in as ${user?.displayName || user?.email || 'Google User'}!`,
+      });
+    } catch (err: any) {
+      setStatusMsg({
+        type: 'error',
+        text: err.message || 'Google Sign-In failed',
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    await logOutUser();
+    setCurrentUser(null);
+    setStatusMsg({ type: 'success', text: 'Signed out from Google account successfully.' });
+  };
+
+  const handleSyncToFirestore = async () => {
+    if (!currentUser) {
+      setStatusMsg({ type: 'error', text: 'Please sign in with Google first to use Firestore cloud sync.' });
+      return;
+    }
+    setLoading(true);
+    setStatusMsg(null);
+    try {
+      const success = await saveCloudBackup(currentUser.uid, currentPayload);
+      if (!success) throw new Error('Failed to save to Firestore');
+      setStatusMsg({
+        type: 'success',
+        text: `Firestore cloud sync successful! Saved ${bookmarks.length} bookmarks, ${Object.keys(notes).length} notes, and ${attackHistory.length} attacks.`,
+      });
+    } catch (err: any) {
+      setStatusMsg({
+        type: 'error',
+        text: err.message || 'Error saving to Firestore cloud',
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleFetchFirestoreBackup = async () => {
+    if (!currentUser) {
+      setStatusMsg({ type: 'error', text: 'Please sign in with Google first to load from Firestore cloud.' });
+      return;
+    }
+    setLoading(true);
+    setStatusMsg(null);
+    try {
+      const data = await loadCloudBackup(currentUser.uid);
+      if (!data) {
+        setStatusMsg({
+          type: 'error',
+          text: 'No cloud backup exists in Firestore for your account yet.',
+        });
+        setServerBackupPreview(null);
+      } else {
+        setServerBackupPreview(data as UserBackupData);
+        setStatusMsg({
+          type: 'success',
+          text: 'Retrieved cloud backup from Firestore successfully!',
+        });
+      }
+    } catch (err: any) {
+      setStatusMsg({
+        type: 'error',
+        text: err.message || 'Error fetching backup from Firestore',
+      });
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleSyncToServer = async () => {
@@ -73,9 +167,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
       }
       setStatusMsg({
         type: 'success',
-        text: `Cloud sync successful! Saved ${bookmarks.length} bookmarks, ${
-          Object.keys(notes).length
-        } notes, ${attackHistory.length} attacks, and ${abroadAlertRules.length} alert rules to server storage.`,
+        text: `Server backup successful! Saved ${bookmarks.length} bookmarks and ${attackHistory.length} attacks.`,
       });
     } catch (err: any) {
       setStatusMsg({
@@ -100,7 +192,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
       if (!res.data.data) {
         setStatusMsg({
           type: 'error',
-          text: 'No cloud backup exists on the server yet. Click "Sync to Server Storage" to create one.',
+          text: 'No cloud backup exists on the server yet.',
         });
         setServerBackupPreview(null);
       } else {
@@ -167,16 +259,16 @@ export const BackupModal: React.FC<BackupModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden font-mono text-slate-100 animate-in fade-in zoom-in-95 duration-150">
+      <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden font-mono text-slate-100 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] flex flex-col">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
               <Database className="w-5 h-5" />
             </div>
             <div>
               <h3 className="text-base font-bold text-white">Storage &amp; Cloud Backup</h3>
-              <p className="text-xs text-slate-400">Sync your targets, notes, history &amp; alert rules</p>
+              <p className="text-xs text-slate-400">Sync targets, attack history &amp; alert rules</p>
             </div>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-white transition-colors">
@@ -185,7 +277,41 @@ export const BackupModal: React.FC<BackupModalProps> = ({
         </div>
 
         {/* Content */}
-        <div className="p-5 space-y-4 text-xs">
+        <div className="p-5 space-y-4 text-xs overflow-y-auto">
+          {/* Google Auth Status Bar */}
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${currentUser ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400' : 'bg-slate-900 border-slate-700 text-slate-400'}`}>
+                {currentUser ? <UserCheck className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+              </div>
+              <div className="min-w-0">
+                <div className="text-[10px] text-slate-400 uppercase tracking-wider">Firebase Account</div>
+                <div className="text-xs font-bold text-white truncate">
+                  {currentUser ? currentUser.displayName || currentUser.email : 'Not signed in'}
+                </div>
+              </div>
+            </div>
+
+            {currentUser ? (
+              <button
+                onClick={handleSignOut}
+                className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-rose-300 flex items-center gap-1.5 shrink-0 transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
+            ) : (
+              <button
+                onClick={handleGoogleLogin}
+                disabled={loading}
+                className="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold flex items-center gap-1.5 shrink-0 shadow-md shadow-indigo-950/50 transition-colors"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Sign In with Google</span>
+              </button>
+            )}
+          </div>
+
           {/* Current Local Snapshot */}
           <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 space-y-2">
             <div className="text-[10px] text-slate-400 uppercase tracking-wider flex items-center justify-between">
@@ -214,33 +340,33 @@ export const BackupModal: React.FC<BackupModalProps> = ({
             </div>
           </div>
 
-          {/* Cloud Server Backup Sync */}
+          {/* Cloud Server / Firestore Backup Sync */}
           <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 space-y-3">
             <div className="text-[10px] text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
               <Cloud className="w-3.5 h-3.5 text-indigo-400" />
-              <span>Server Cloud Sync (Multi-Device / Cross-Browser)</span>
+              <span>Firestore Cloud Sync (Cross-Device Sync)</span>
             </div>
             <p className="text-[11px] text-slate-400">
-              Save your settings directly to the server&apos;s persistent database so you can access your targets, notes, and alerts across different browsers or devices.
+              Securely back up your saved hits, attack history, and alert rules to your authenticated Google account in Firestore.
             </p>
 
             <div className="flex flex-wrap gap-2">
               <button
-                onClick={handleSyncToServer}
-                disabled={loading}
+                onClick={handleSyncToFirestore}
+                disabled={loading || !currentUser}
                 className="flex-1 py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-md shadow-indigo-950/50 transition-colors"
               >
                 <CloudUpload className="w-3.5 h-3.5" />
-                <span>Sync to Server Storage</span>
+                <span>Sync to Firestore Cloud</span>
               </button>
 
               <button
-                onClick={handleFetchServerBackup}
-                disabled={loading}
-                className="flex-1 py-2 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs flex items-center justify-center gap-1.5 transition-colors"
+                onClick={handleFetchFirestoreBackup}
+                disabled={loading || !currentUser}
+                className="flex-1 py-2 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 disabled:opacity-50 text-slate-200 text-xs flex items-center justify-center gap-1.5 transition-colors"
               >
                 <CloudDownload className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Check Server Backup</span>
+                <span>Load from Firestore Cloud</span>
               </button>
             </div>
 
@@ -248,7 +374,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
             {serverBackupPreview && (
               <div className="p-3 bg-indigo-950/40 border border-indigo-500/40 rounded-lg space-y-2">
                 <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-bold text-white">Found Server Backup</span>
+                  <span className="font-bold text-white">Found Cloud Backup</span>
                   <span className="text-slate-400 text-[10px]">
                     Saved: {new Date(serverBackupPreview.timestamp).toLocaleString()}
                   </span>
@@ -263,7 +389,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                   className="w-full py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Restore Server Backup Now</span>
+                  <span>Restore Cloud Backup Now</span>
                 </button>
               </div>
             )}

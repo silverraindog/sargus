@@ -1,0 +1,39 @@
+{
+  "entities": {
+    "UserProfile": {
+      "ownerUid": "string",
+      "email": "string",
+      "displayName": "string",
+      "apiKey": "string",
+      "updatedAt": "number"
+    },
+    "UserBackup": {
+      "ownerUid": "string",
+      "version": "number",
+      "timestamp": "number",
+      "bookmarks": "array",
+      "tags": "map",
+      "notes": "map",
+      "attackHistory": "array",
+      "abroadAlertRules": "array",
+      "chainState": "map",
+      "travelConfig": "map"
+    }
+  },
+  "firestore": {
+    "users/{ownerUid}": {
+      "schema": "UserProfile",
+      "allow": {
+        "read": "request.auth != null && request.auth.uid == ownerUid",
+        "write": "request.auth != null && request.auth.uid == ownerUid"
+      }
+    },
+    "users/{ownerUid}/backups/{backupId}": {
+      "schema": "UserBackup",
+      "allow": {
+        "read": "request.auth != null && request.auth.uid == ownerUid",
+        "write": "request.auth != null && request.auth.uid == ownerUid"
+      }
+    }
+  }
+}
