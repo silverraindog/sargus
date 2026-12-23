@@ -11,26 +11,32 @@ import {
   VolumeX,
   Zap,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
   X,
   Radio,
   Minus,
   Plus,
 } from 'lucide-react';
-import { InactiveTarget } from '../types/torn';
-import { calculateChainRespect } from '../utils/combatScouting';
+import { BattleStats, InactiveTarget, SpyReport } from '../types/torn';
+import { calculateChainRespect, simulateCombatOdds } from '../utils/combatScouting';
 import { formatStatNumber, getDifficultyBadgeStyle } from '../utils/ffscouter';
 import { playStockAlertChime } from '../utils/abroadNotifications';
 import { fetchFactionChain } from '../services/tornApi';
 
+export type ChainHudMode = 'closed' | 'mini' | 'expanded';
+
 interface ChainRunBarProps {
   targets: InactiveTarget[];
-  isActive: boolean;
-  onClose: () => void;
+  hudMode: ChainHudMode;
+  onHudModeChange: (mode: ChainHudMode) => void;
   onMarkAttacked: (targetId: number) => void;
   onSelectTarget: (target: InactiveTarget) => void;
   chainCount: number;
   onChainCountChange: (next: number) => void;
   apiKey?: string;
+  playerStats?: BattleStats | null;
+  spyMap?: Record<number, SpyReport>;
 }
 
 function isReadyInTorn(target: InactiveTarget): boolean {
@@ -48,14 +54,17 @@ function formatClock(sec: number): string {
 
 export const ChainRunBar: React.FC<ChainRunBarProps> = ({
   targets,
-  isActive,
-  onClose,
+  hudMode,
+  onHudModeChange,
   onMarkAttacked,
   onSelectTarget,
   chainCount,
   onChainCountChange,
   apiKey,
+  playerStats = null,
+  spyMap = {},
 }) => {
+  const isActive = hudMode !== 'closed';
   const [secondsLeft, setSecondsLeft] = useState<number>(300);
   const [isRunning, setIsRunning] = useState<boolean>(false);
   const [soundEnabled, setSoundEnabled] = useState<boolean>(true);
@@ -93,7 +102,7 @@ export const ChainRunBar: React.FC<ChainRunBarProps> = ({
     }
   }, [apiKey, onChainCountChange]);
 
-  // Countdown tick
+  // Countdown tick runs whenever HUD is active (mini or expanded)
   useEffect(() => {
     if (!isActive || !isRunning) return;
     const id = window.setInterval(() => {
@@ -115,7 +124,6 @@ export const ChainRunBar: React.FC<ChainRunBarProps> = ({
     return () => window.clearInterval(id);
   }, [isActive, isRunning, soundEnabled]);
 
-  // Optional live chain polling every 15s
   useEffect(() => {
     if (!isActive || !isLiveSync || !apiKey) return;
     syncLiveChain();
@@ -123,7 +131,6 @@ export const ChainRunBar: React.FC<ChainRunBarProps> = ({
     return () => window.clearInterval(id);
   }, [isActive, isLiveSync, apiKey, syncLiveChain]);
 
-  // Build prioritized queue of ready-in-Torn targets
   const rankedQueue = useMemo(() => {
     const ready = targets.filter((t) => isReadyInTorn(t));
     const scored = ready.map((t) => {
@@ -138,7 +145,6 @@ export const ChainRunBar: React.FC<ChainRunBarProps> = ({
     });
 
     scored.sort((a, b) => {
-      // Push skipped & already hit targets to the back
       if (a.hitPenalty !== b.hitPenalty) return a.hitPenalty - b.hitPenalty;
       if (a.skipPenalty !== b.skipPenalty) return a.skipPenalty - b.skipPenalty;
 
@@ -183,15 +189,99 @@ export const ChainRunBar: React.FC<ChainRunBarProps> = ({
     warned45.current = false;
   };
 
-  if (!isActive) return null;
+  if (hudMode === 'closed') return null;
 
   const progressPct = Math.min(100, Math.max(0, (secondsLeft / 300) * 100));
   const timerUrgent = isRunning && secondsLeft <= 45;
   const timerWarn = isRunning && secondsLeft > 45 && secondsLeft <= 90;
   const barColor = timerUrgent ? '#f43f5e' : timerWarn ? '#f59e0b' : '#10b981';
 
+  // Minimized floating timer pill + quick next-hit action
+  if (hudMode === 'mini') {
+    const sim = currentTarget ? simulateCombatOdds(playerStats, currentTarget, spyMap[currentTarget.player_id]) : null;
+    return (
+      <div className="fixed bottom-16 md:bottom-4 right-3 sm:right-5 z-40 w-[305px] max-w-[calc(100vw-24px)] bg-slate-950/95 backdrop-blur-md border border-red-500/40 rounded-2xl shadow-2xl shadow-black/80 overflow-hidden font-mono">
+        <svg viewBox="0 0 100 2" preserveAspectRatio="none" className="w-full h-1 bg-slate-900 block" aria-hidden="true">
+          <rect x="0" y="0" width={progressPct} height="2" fill={barColor} />
+        </svg>
+        <div className="p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Flame className={`w-4 h-4 ${timerUrgent ? 'text-rose-400 animate-pulse' : 'text-red-400'}`} />
+              <span className={`text-base font-extrabold tabular-nums ${timerUrgent ? 'text-rose-400' : timerWarn ? 'text-amber-300' : 'text-white'}`}>
+                {formatClock(secondsLeft)}
+              </span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30 font-bold">
+                #{chainCount}
+              </span>
+              {chainMod !== null && (
+                <span className="text-[10px] text-purple-300 font-bold">{chainMod.toFixed(1)}x</span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setIsRunning((p) => !p)}
+                className="p-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 cursor-pointer"
+                title={isRunning ? 'Pause timer' : 'Start timer'}
+              >
+                {isRunning ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3 text-emerald-400" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => onHudModeChange('expanded')}
+                className="p-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-300 cursor-pointer"
+                title="Expand full War HUD"
+              >
+                <ChevronUp className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onHudModeChange('closed')}
+                className="p-1 rounded bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-400 hover:text-white cursor-pointer"
+                title="Close Chain HUD"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {currentTarget && (
+            <div className="flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-800 rounded-xl px-2.5 py-1.5">
+              <button
+                type="button"
+                onClick={() => onSelectTarget(currentTarget)}
+                className="min-w-0 text-left flex-1 cursor-pointer"
+              >
+                <div className="text-xs font-sans font-bold text-white truncate">{currentTarget.name}</div>
+                <div className="text-[10px] text-slate-400">
+                  Lv.{currentTarget.level} · {sim ? `${sim.winProbability}%` : ''} · {calculateChainRespect(currentTarget).label}
+                </div>
+              </button>
+              <a
+                href={currentTarget.attackUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => handleHitRecorded(currentTarget)}
+                className="px-2.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold text-[10px] flex items-center gap-1 shrink-0"
+              >
+                <Swords className="w-3 h-3" />
+                <span>Hit</span>
+              </a>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const currentSim = currentTarget
+    ? simulateCombatOdds(playerStats, currentTarget, spyMap[currentTarget.player_id])
+    : null;
+
   return (
-    <div className="fixed bottom-0 inset-x-0 z-40 px-2 pb-2 sm:px-4 sm:pb-3 pointer-events-none">
+    <div className="fixed bottom-14 md:bottom-0 inset-x-0 z-40 px-2 pb-2 sm:px-4 sm:pb-3 pointer-events-none">
       <div className="max-w-7xl mx-auto pointer-events-auto bg-slate-950/95 backdrop-blur-md border border-red-500/40 rounded-2xl shadow-2xl shadow-black/80 overflow-hidden font-mono">
         {/* Top Timer Progress Strip */}
         <svg
@@ -346,7 +436,13 @@ export const ChainRunBar: React.FC<ChainRunBarProps> = ({
                       </span>
                     </div>
                     <div className="flex items-center gap-2 text-[10px] text-slate-400 mt-0.5 flex-wrap">
-                      <span>~{formatStatNumber(currentTarget.ffScouter.estimatedTotalStats)} BS</span>
+                      <span>
+                        {spyMap[currentTarget.player_id] ? '' : '~'}
+                        {formatStatNumber(currentTarget.ffScouter.estimatedTotalStats)} BS
+                      </span>
+                      {currentSim && (
+                        <span className="text-emerald-300 font-bold">{currentSim.winProbability}% win</span>
+                      )}
                       <span
                         className={`px-1.5 rounded border font-bold ${
                           getDifficultyBadgeStyle(currentTarget.ffScouter.difficulty).badgeBg
@@ -396,7 +492,7 @@ export const ChainRunBar: React.FC<ChainRunBarProps> = ({
             )}
           </div>
 
-          {/* Zone 3: Upcoming Queue & Mode Picker */}
+          {/* Zone 3: Upcoming Queue, Mode Picker & Minimize/Close */}
           <div className="flex items-center justify-between lg:justify-end gap-2 shrink-0">
             {upcomingTargets.length > 0 && (
               <div className="hidden xl:flex items-center gap-1 text-[10px] text-slate-400">
@@ -429,10 +525,20 @@ export const ChainRunBar: React.FC<ChainRunBarProps> = ({
 
             <button
               type="button"
-              onClick={onClose}
+              onClick={() => onHudModeChange('mini')}
+              className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white cursor-pointer"
+              title="Minimize to compact timer pill"
+              aria-label="Minimize Chain HUD"
+            >
+              <ChevronDown className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onHudModeChange('closed')}
               className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-400 hover:text-white cursor-pointer"
-              title="Exit War Mode / Chain Run Bar (W)"
-              aria-label="Close Chain Run Bar"
+              title="Exit Chain HUD (W)"
+              aria-label="Close Chain HUD"
             >
               <X className="w-4 h-4" />
             </button>

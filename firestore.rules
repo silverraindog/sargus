@@ -1,6 +1,18 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
@@ -31,6 +43,9 @@ service cloud.firestore {
           'favoriteRoutes',
           'hospWatchIds',
           'warMode',
+          'spyReports',
+          'filterPresets',
+          'joinedWarRoomCode',
           'ownerUid',
           'updatedAt'
         ])
@@ -47,7 +62,84 @@ service cloud.firestore {
         && (!('favoriteRoutes' in data) || (data.favoriteRoutes is list && data.favoriteRoutes.size() <= 50))
         && (!('hospWatchIds' in data) || (data.hospWatchIds is list && data.hospWatchIds.size() <= 200))
         && (!('warMode' in data) || data.warMode is bool)
+        && (!('spyReports' in data) || data.spyReports is map)
+        && (!('filterPresets' in data) || (data.filterPresets is list && data.filterPresets.size() <= 25))
+        && (!('joinedWarRoomCode' in data) || (data.joinedWarRoomCode is string && data.joinedWarRoomCode.size() <= 32))
         && (!('ownerUid' in data) || data.ownerUid == request.auth.uid);
+    }
+
+    function isValidWarRoom(data, roomCode) {
+      return data.keys().hasAll([
+          'roomCode',
+          'factionId',
+          'factionName',
+          'createdByUid',
+          'createdByName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'roomCode',
+          'factionId',
+          'factionName',
+          'createdByUid',
+          'createdByName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.roomCode is string
+        && data.roomCode == roomCode
+        && data.roomCode.size() >= 4
+        && data.roomCode.size() <= 32
+        && data.roomCode.matches('^[A-Z0-9_\\-]+$')
+        && data.factionId is number
+        && data.factionId > 0
+        && data.factionName is string
+        && data.factionName.size() >= 1
+        && data.factionName.size() <= 120
+        && data.createdByUid is string
+        && data.createdByUid.size() <= 128
+        && data.createdByName is string
+        && data.createdByName.size() >= 1
+        && data.createdByName.size() <= 80;
+    }
+
+    function isValidWarClaim(data, roomCode) {
+      return data.keys().hasAll([
+          'targetId',
+          'targetName',
+          'roomCode',
+          'claimedByUid',
+          'claimedByName',
+          'claimedAt',
+          'expiresAt'
+        ])
+        && data.keys().hasOnly([
+          'targetId',
+          'targetName',
+          'roomCode',
+          'claimedByUid',
+          'claimedByName',
+          'note',
+          'claimedAt',
+          'expiresAt'
+        ])
+        && data.targetId is number
+        && data.targetId > 0
+        && data.targetName is string
+        && data.targetName.size() >= 1
+        && data.targetName.size() <= 80
+        && data.roomCode is string
+        && data.roomCode == roomCode
+        && data.roomCode.size() <= 32
+        && data.claimedByUid is string
+        && data.claimedByUid.size() <= 128
+        && data.claimedByName is string
+        && data.claimedByName.size() >= 1
+        && data.claimedByName.size() <= 80
+        && (!('note' in data) || (data.note is string && data.note.size() <= 160))
+        && data.expiresAt is number
+        && data.expiresAt > 0;
     }
 
     match /users/{ownerUid} {
@@ -58,9 +150,61 @@ service cloud.firestore {
       match /backups/{backupId} {
         allow get: if isOwner(ownerUid) && isValidId(backupId);
         allow list: if isOwner(ownerUid);
-        allow create: if isOwner(ownerUid) && isValidId(backupId) && isValidBackup(request.resource.data);
-        allow update: if isOwner(ownerUid) && isValidId(backupId) && isValidBackup(request.resource.data);
+        allow create: if isOwner(ownerUid) && isValidId(backupId) && isValidBackup(incoming());
+        allow update: if isOwner(ownerUid) && isValidId(backupId) && isValidBackup(incoming());
         allow delete: if isOwner(ownerUid) && isValidId(backupId);
+      }
+    }
+
+    match /war_rooms/{roomCode} {
+      allow get: if isSignedIn() && isValidId(roomCode);
+      allow create: if isSignedIn()
+        && isValidId(roomCode)
+        && isValidWarRoom(incoming(), roomCode)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isSignedIn()
+        && isValidId(roomCode)
+        && isValidWarRoom(incoming(), roomCode)
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['factionId', 'factionName', 'updatedAt']);
+      allow delete: if isSignedIn()
+        && isValidId(roomCode)
+        && existing().createdByUid == request.auth.uid;
+
+      match /claims/{claimId} {
+        allow get: if isSignedIn() && isValidId(roomCode) && isValidId(claimId);
+        allow list: if isSignedIn()
+          && isValidId(roomCode)
+          && resource.data.roomCode == roomCode
+          && exists(/databases/$(database)/documents/war_rooms/$(roomCode));
+        allow create: if isSignedIn()
+          && isValidId(roomCode)
+          && isValidId(claimId)
+          && isValidWarClaim(incoming(), roomCode)
+          && incoming().claimedByUid == request.auth.uid
+          && incoming().claimedAt == request.time
+          && exists(/databases/$(database)/documents/war_rooms/$(roomCode));
+        allow update: if isSignedIn()
+          && isValidId(roomCode)
+          && isValidId(claimId)
+          && isValidWarClaim(incoming(), roomCode)
+          && incoming().claimedByUid == request.auth.uid
+          && incoming().claimedAt == request.time
+          && (existing().claimedByUid == request.auth.uid || existing().expiresAt <= request.time.toMillis())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['claimedByUid', 'claimedByName', 'note', 'claimedAt', 'expiresAt'])
+          && exists(/databases/$(database)/documents/war_rooms/$(roomCode));
+        allow delete: if isSignedIn()
+          && isValidId(roomCode)
+          && isValidId(claimId)
+          && (
+            existing().claimedByUid == request.auth.uid
+            || existing().expiresAt <= request.time.toMillis()
+            || get(/databases/$(database)/documents/war_rooms/$(roomCode)).data.createdByUid == request.auth.uid
+          );
       }
     }
   }

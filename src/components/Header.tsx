@@ -19,13 +19,11 @@ interface HeaderProps {
   onManualRefresh: () => Promise<void> | void;
   isRefreshing?: boolean;
   lastRefreshedAt?: number;
-  onOpenChainTimer?: () => void;
+  onOpenChainHud?: () => void;
   chainCount?: number;
-  isChainTimerOpen?: boolean;
+  chainHudMode?: 'closed' | 'mini' | 'expanded';
   onOpenBackupModal?: () => void;
   onOpenShortcutsModal?: () => void;
-  isWarMode?: boolean;
-  onToggleWarMode?: () => void;
   cloudSyncState?: 'off' | 'syncing' | 'synced' | 'error';
 }
 
@@ -44,13 +42,11 @@ export const Header: React.FC<HeaderProps> = ({
   onManualRefresh,
   isRefreshing = false,
   lastRefreshedAt = 0,
-  onOpenChainTimer,
+  onOpenChainHud,
   chainCount = 0,
-  isChainTimerOpen = false,
+  chainHudMode = 'closed',
   onOpenBackupModal,
   onOpenShortcutsModal,
-  isWarMode = false,
-  onToggleWarMode,
   cloudSyncState = 'off',
 }) => {
   return (
@@ -149,40 +145,30 @@ export const Header: React.FC<HeaderProps> = ({
 
         {/* Zone 3: Player Info, Auto Refresh & API Key Status */}
         <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-          {/* Live Chain Timer Toggle */}
-          {onOpenChainTimer && (
+          {/* Unified Chain HUD Toggle */}
+          {onOpenChainHud && (
             <button
-              onClick={onOpenChainTimer}
-              className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono font-bold transition-all flex items-center gap-1.5 ${
-                isChainTimerOpen || chainCount > 0
-                  ? 'bg-red-500/15 hover:bg-red-500/25 border-red-500/50 text-red-300 shadow-md shadow-red-950/40'
+              onClick={onOpenChainHud}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+                chainHudMode !== 'closed' || chainCount > 0
+                  ? 'bg-red-600/20 hover:bg-red-600/30 border-red-400/60 text-red-200 shadow-md shadow-red-950/40'
                   : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
               }`}
-              title="Toggle Live 5-minute Chain Timer & Target Savers"
+              title="Cycle Unified Chain HUD: Mini Timer -> Full Attack Bar -> Closed (C / W)"
             >
-              <Timer className="w-3.5 h-3.5 text-red-400" />
-              <span className="hidden sm:inline">CHAIN</span>
+              {chainHudMode === 'expanded' ? (
+                <Flame className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
+              ) : (
+                <Timer className="w-3.5 h-3.5 text-red-400" />
+              )}
+              <span className="hidden sm:inline">
+                {chainHudMode === 'expanded' ? 'WAR HUD' : chainHudMode === 'mini' ? 'HUD MINI' : 'CHAIN HUD'}
+              </span>
               {chainCount > 0 && (
                 <span className="px-1.5 py-0.2 rounded bg-red-600 text-white text-[10px]">
                   {chainCount}
                 </span>
               )}
-            </button>
-          )}
-
-          {/* War Mode / Live Chain Run Toggle */}
-          {onToggleWarMode && (
-            <button
-              onClick={onToggleWarMode}
-              className={`px-2.5 py-1.5 rounded-lg border text-xs font-mono font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
-                isWarMode
-                  ? 'bg-red-600/25 hover:bg-red-600/35 border-red-400/70 text-red-200 shadow-md shadow-red-950/60'
-                  : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
-              }`}
-              title="Toggle compact War Mode & One-Click Chain Run Bar (W)"
-            >
-              <Flame className={`w-3.5 h-3.5 ${isWarMode ? 'text-amber-300 animate-pulse' : 'text-red-400'}`} />
-              <span className="hidden sm:inline">WAR</span>
             </button>
           )}
 
@@ -274,40 +260,6 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
       </div>
 
-      {/* Mobile Navigation Bar */}
-      <nav className="flex md:hidden items-center gap-1.5 overflow-x-auto px-4 pb-2 pt-0.5 text-xs font-medium border-t border-slate-900/80">
-        {([
-          { id: 'targets', label: 'Targets', icon: Search },
-          { id: 'scanner', label: 'Faction', icon: Shield },
-          { id: 'abroad', label: 'Items Abroad', icon: Globe, count: unreadAbroadAlertCount },
-          { id: 'bookmarks', label: 'Saved', icon: Bookmark, count: bookmarkCount },
-          { id: 'history', label: 'History', icon: History, count: historyCount },
-        ] as const).map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-3 py-1.5 rounded-md transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
-                active
-                  ? tab.id === 'abroad'
-                    ? 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/40'
-                    : 'bg-red-500/15 text-red-400 border border-red-500/40'
-                  : 'text-slate-400 hover:text-white bg-slate-900/60 border border-slate-800/80'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              <span>{tab.label}</span>
-              {'count' in tab && tab.count > 0 && (
-                <span className="text-[10px] font-mono bg-slate-800 text-white px-1.5 rounded-full">
-                  {tab.count}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </nav>
     </header>
   );
 };

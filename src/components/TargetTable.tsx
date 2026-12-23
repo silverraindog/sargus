@@ -1,8 +1,8 @@
 import React from 'react';
-import { ExternalLink, Swords, Bookmark, Copy, Check, AlertTriangle, DollarSign, Zap, ShieldAlert } from 'lucide-react';
-import { InactiveTarget } from '../types/torn';
+import { ExternalLink, Swords, Bookmark, Copy, Check, AlertTriangle, DollarSign, Zap, ShieldAlert, Eye, Scale } from 'lucide-react';
+import { BattleStats, InactiveTarget, SpyReport } from '../types/torn';
 import { formatStatNumber, getDifficultyBadgeStyle, getCountryFlag } from '../utils/ffscouter';
-import { calculateEstimatedMug, getHospitalStatus, calculateChainRespect } from '../utils/combatScouting';
+import { calculateEstimatedMug, getHospitalStatus, calculateChainRespect, simulateCombatOdds } from '../utils/combatScouting';
 
 interface TargetTableProps {
   targets: InactiveTarget[];
@@ -11,6 +11,10 @@ interface TargetTableProps {
   onMarkAttacked: (targetId: number) => void;
   targetRecordsMap?: Record<number, { wins: number; losses: number; total: number; lastResult?: string }>;
   compact?: boolean;
+  spyMap?: Record<number, SpyReport>;
+  playerStats?: BattleStats | null;
+  compareIds?: number[];
+  onToggleCompare?: (targetId: number) => void;
 }
 
 export const TargetTable: React.FC<TargetTableProps> = ({
@@ -20,6 +24,10 @@ export const TargetTable: React.FC<TargetTableProps> = ({
   onMarkAttacked,
   targetRecordsMap,
   compact = false,
+  spyMap = {},
+  playerStats = null,
+  compareIds = [],
+  onToggleCompare,
 }) => {
   const [copiedId, setCopiedId] = React.useState<number | null>(null);
 
@@ -67,6 +75,9 @@ export const TargetTable: React.FC<TargetTableProps> = ({
               const isAbroad = target.status.state === 'Abroad' || country.toLowerCase() !== 'torn';
               const hosp = getHospitalStatus(target);
               const mug = calculateEstimatedMug(target);
+              const spy = spyMap[target.player_id];
+              const sim = simulateCombatOdds(playerStats, target, spy);
+              const isComparing = compareIds.includes(target.player_id);
 
               return (
                 <tr
@@ -97,6 +108,15 @@ export const TargetTable: React.FC<TargetTableProps> = ({
                       <div>
                         <div className="flex items-center gap-1.5 font-sans font-bold text-slate-100 text-sm group-hover:text-red-400 transition-colors">
                           <span>{target.name}</span>
+                          {spy && (
+                            <span
+                              className="px-1.5 py-0.2 rounded text-[9px] font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 inline-flex items-center gap-0.5"
+                              title="Verified spy battle stats"
+                            >
+                              <Eye className="w-2.5 h-2.5" />
+                              SPIED
+                            </span>
+                          )}
                           <a
                             href={target.profileUrl}
                             target="_blank"
@@ -216,12 +236,30 @@ export const TargetTable: React.FC<TargetTableProps> = ({
 
                   {/* Estimated Battle Stats */}
                   <td className={compact ? 'py-1.5 px-2.5' : 'py-2.5 px-3'}>
-                    <div className="font-bold text-slate-200">
-                      ~{formatStatNumber(target.ffScouter.estimatedTotalStats)} <span className="text-slate-500 font-normal">BS</span>
+                    <div className="font-bold text-slate-200 flex items-center gap-1.5">
+                      <span>
+                        {spy ? '' : '~'}
+                        {formatStatNumber(target.ffScouter.estimatedTotalStats)}{' '}
+                        <span className="text-slate-500 font-normal">BS</span>
+                      </span>
+                      <span
+                        className={`text-[10px] px-1.5 py-0.2 rounded border font-bold ${
+                          sim.winProbability >= 75
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                            : sim.winProbability >= 48
+                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                            : 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                        }`}
+                        title={`Estimated Win Probability: ${sim.winProbability}% (${sim.verdict})`}
+                      >
+                        {sim.winProbability}%
+                      </span>
                     </div>
                     {!compact && (
                       <div className="text-[10px] text-slate-500">
-                        Range: {formatStatNumber(target.ffScouter.minEstStats)} - {formatStatNumber(target.ffScouter.maxEstStats)}
+                        {spy
+                          ? `Spied · ~${sim.expectedTurns} turns`
+                          : `Range: ${formatStatNumber(target.ffScouter.minEstStats)} - ${formatStatNumber(target.ffScouter.maxEstStats)}`}
                       </div>
                     )}
                   </td>
@@ -243,9 +281,26 @@ export const TargetTable: React.FC<TargetTableProps> = ({
                     </div>
                   </td>
 
-                  {/* Direct Attack Button (Key requirement: "an attack button that redirects to the user the person is attacking") */}
+                  {/* Direct Attack Button */}
                   <td className={`${compact ? 'py-1.5 px-3' : 'py-2.5 px-4'} text-right`}>
-                    <div className="flex items-center justify-end gap-2">
+                    <div className="flex items-center justify-end gap-1.5">
+                      {onToggleCompare && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleCompare(target.player_id);
+                          }}
+                          className={`p-1.5 rounded border transition-colors cursor-pointer ${
+                            isComparing
+                              ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                              : 'bg-slate-950 hover:bg-slate-800 border-slate-800 text-slate-400 hover:text-white'
+                          }`}
+                          title={isComparing ? 'Remove from comparison' : 'Compare side-by-side (up to 3)'}
+                        >
+                          <Scale className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+
                       <button
                         onClick={(e) => handleCopyLink(target, e)}
                         className="p-1.5 rounded bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition-colors"

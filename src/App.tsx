@@ -17,12 +17,14 @@ import { AttackHistoryTab } from './components/AttackHistoryTab';
 import { AutoCrawlerWidget } from './components/AutoCrawlerWidget';
 import { TargetDifficultyChart } from './components/TargetDifficultyChart';
 import { ChainRespectAnalytics } from './components/ChainRespectAnalytics';
-import { ChainRunBar } from './components/ChainRunBar';
+import { ChainHudMode, ChainRunBar } from './components/ChainRunBar';
 import { WarRoomPanel } from './components/WarRoomPanel';
 import { AbroadStockTab } from './components/AbroadStockTab';
 import { AbroadAlertToastContainer, GenericAlertToastContainer } from './components/AbroadAlertToast';
-import { ChainTimerWidget } from './components/ChainTimerWidget';
 import { BackupModal } from './components/BackupModal';
+import { SpyImportModal } from './components/SpyImportModal';
+import { TargetComparisonModal } from './components/TargetComparisonModal';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { formatBBCodeShare, formatDiscordShare } from './utils/combatScouting';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
@@ -41,10 +43,13 @@ import {
   BattleStats,
   FavoriteFlightRoute,
   FilterOptions,
+  FilterPreset,
   FlightLogEntry,
   GenericAlertToast,
   InactiveTarget,
   PlayerProfile,
+  SpyReport,
+  TargetActivitySample,
   UserBackupData,
   WatchedFaction,
 } from './types/torn';
@@ -82,6 +87,10 @@ const WATCHED_FACTIONS_KEY = 'sargus_watched_factions';
 const FLIGHT_LOGS_KEY = 'sargus_flight_logs';
 const FAVORITE_ROUTES_KEY = 'sargus_favorite_routes';
 const WAR_MODE_KEY = 'sargus_war_mode';
+const CHAIN_HUD_MODE_KEY = 'sargus_chain_hud_mode';
+const SPY_MAP_KEY = 'sargus_spy_map';
+const FILTER_PRESETS_KEY = 'sargus_filter_presets';
+const WAR_ROOM_CODE_KEY = 'sargus_war_room_code';
 
 export default function App() {
   const [apiKey, setApiKey] = useState<string>(getStoredApiKey());
@@ -220,9 +229,102 @@ export default function App() {
     return DEFAULT_STARTER_ALERT_RULES.map((r) => ({ ...r, createdAt: Date.now() }));
   });
 
-  // Live Chain Timer Widget State
-  const [isChainTimerOpen, setIsChainTimerOpen] = useState<boolean>(false);
+  // Unified Chain HUD State ('closed' | 'mini' | 'expanded')
+  const [hudMode, setHudMode] = useState<ChainHudMode>(() => {
+    try {
+      const saved = localStorage.getItem(CHAIN_HUD_MODE_KEY);
+      if (saved === 'mini' || saved === 'expanded' || saved === 'closed') {
+        return saved;
+      }
+      if (localStorage.getItem(WAR_MODE_KEY) === 'true') {
+        return 'expanded';
+      }
+      return 'closed';
+    } catch {
+      return 'closed';
+    }
+  });
   const [chainCount, setChainCount] = useState<number>(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHAIN_HUD_MODE_KEY, hudMode);
+      localStorage.setItem(WAR_MODE_KEY, String(hudMode === 'expanded'));
+    } catch {
+      // ignore
+    }
+  }, [hudMode]);
+
+  // Spy report overrides map (manual & bulk imported)
+  const [spyMap, setSpyMap] = useState<Record<number, SpyReport>>(() => {
+    try {
+      const saved = localStorage.getItem(SPY_MAP_KEY);
+      return saved ? JSON.parse(saved) : {};
+    } catch {
+      return {};
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPY_MAP_KEY, JSON.stringify(spyMap));
+    } catch {
+      // ignore
+    }
+  }, [spyMap]);
+
+  // Saved Filter Presets
+  const [filterPresets, setFilterPresets] = useState<FilterPreset[]>(() => {
+    try {
+      const saved = localStorage.getItem(FILTER_PRESETS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [
+      {
+        id: 'preset_level_holders',
+        name: 'Level Holders (Lvl 50+, 90d+)',
+        filters: { minLevel: 50, minDaysOffline: 90, statusFilter: 'OKAY_ONLY' },
+        createdAt: Date.now(),
+      },
+      {
+        id: 'preset_chain_ready',
+        name: 'Instant Chain Savers (In Torn & Okay)',
+        filters: { minDaysOffline: 30, statusFilter: 'OKAY_ONLY' },
+        isChainSaversOnly: true,
+        createdAt: Date.now(),
+      },
+    ];
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FILTER_PRESETS_KEY, JSON.stringify(filterPresets));
+    } catch {
+      // ignore
+    }
+  }, [filterPresets]);
+
+  // Joined shared War Room Code
+  const [joinedWarRoomCode, setJoinedWarRoomCode] = useState<string>(() => {
+    try {
+      return localStorage.getItem(WAR_ROOM_CODE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(WAR_ROOM_CODE_KEY, joinedWarRoomCode);
+    } catch {
+      // ignore
+    }
+  }, [joinedWarRoomCode]);
 
   // Storage & Cloud Backup Modal State
   const [isBackupModalOpen, setIsBackupModalOpen] = useState<boolean>(false);
@@ -233,14 +335,15 @@ export default function App() {
   // Quick Filter for Chain Savers (In Torn & Okay)
   const [isChainSaversOnly, setIsChainSaversOnly] = useState<boolean>(false);
 
-  // War Mode (Compact layout + sticky Chain Run Bar)
-  const [warMode, setWarMode] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(WAR_MODE_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  });
+  // Side-by-side Target Comparison State (up to 3 targets)
+  const [compareTargetIds, setCompareTargetIds] = useState<number[]>([]);
+  const [isCompareModalOpen, setIsCompareModalOpen] = useState<boolean>(false);
+
+  // Bulk / Manual Spy Import Modal State
+  const [isSpyModalOpen, setIsSpyModalOpen] = useState<boolean>(false);
+
+  // Target Activity Samples History Map
+  const [activitySamplesMap, setActivitySamplesMap] = useState<Record<number, TargetActivitySample[]>>({});
 
   // Faction War Room watched factions
   const [watchedFactions, setWatchedFactions] = useState<WatchedFaction[]>(() => {
@@ -808,6 +911,8 @@ export default function App() {
         setIsBackupModalOpen(false);
         setIsKeyModalOpen(false);
         setIsShortcutsModalOpen(false);
+        setIsSpyModalOpen(false);
+        setIsCompareModalOpen(false);
         return;
       }
 
@@ -818,11 +923,15 @@ export default function App() {
       else if (e.key === '3') setActiveTab('abroad');
       else if (e.key === '4') setActiveTab('bookmarks');
       else if (e.key === '5') setActiveTab('history');
-      else if (e.key.toLowerCase() === 'c') setIsChainTimerOpen((prev) => !prev);
-      else if (e.key.toLowerCase() === 'w') setWarMode((prev) => !prev);
-      else if (e.key.toLowerCase() === 'b') setIsBackupModalOpen((prev) => !prev);
-      else if (e.key === '?') setIsShortcutsModalOpen((prev) => !prev);
-      else if (e.key === '/') {
+      else if (e.key.toLowerCase() === 'c') {
+        setHudMode((prev) => (prev === 'mini' ? 'closed' : 'mini'));
+      } else if (e.key.toLowerCase() === 'w') {
+        setHudMode((prev) => (prev === 'expanded' ? 'closed' : 'expanded'));
+      } else if (e.key.toLowerCase() === 'b') {
+        setIsBackupModalOpen((prev) => !prev);
+      } else if (e.key === '?') {
+        setIsShortcutsModalOpen((prev) => !prev);
+      } else if (e.key === '/') {
         e.preventDefault();
         const searchInput = document.querySelector<HTMLInputElement>(
           'input[type="text"], input[type="search"]'
@@ -834,15 +943,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Persist War Mode, Watched Factions, Flight Logs, and Favorite Routes locally
-  useEffect(() => {
-    try {
-      localStorage.setItem(WAR_MODE_KEY, String(warMode));
-    } catch {
-      // ignore
-    }
-  }, [warMode]);
-
+  // Watched Factions, Flight Logs, and Favorite Routes locally
   useEffect(() => {
     try {
       localStorage.setItem(WATCHED_FACTIONS_KEY, JSON.stringify(watchedFactions));
@@ -901,6 +1002,9 @@ export default function App() {
             favoriteRoutes: backup.favoriteRoutes || [],
             hospWatchIds: backup.hospWatchIds || [],
             warMode: Boolean(backup.warMode),
+            spyReports: backup.spyReports || {},
+            filterPresets: backup.filterPresets || [],
+            joinedWarRoomCode: backup.joinedWarRoomCode || '',
           });
           if (remoteHash !== lastCloudHashRef.current) {
             isHydratingFromCloudRef.current = true;
@@ -938,7 +1042,10 @@ export default function App() {
       flightLogs: flightLogs.slice(0, 200),
       favoriteRoutes: favoriteRoutes.slice(0, 50),
       hospWatchIds,
-      warMode,
+      warMode: hudMode === 'expanded',
+      spyReports: spyMap,
+      filterPresets: filterPresets.slice(0, 20),
+      joinedWarRoomCode,
     };
     const nextHash = JSON.stringify(currentSnapshotObj);
     if (nextHash === lastCloudHashRef.current) return;
@@ -974,7 +1081,10 @@ export default function App() {
     flightLogs,
     favoriteRoutes,
     hospWatchIds,
-    warMode,
+    hudMode,
+    spyMap,
+    filterPresets,
+    joinedWarRoomCode,
   ]);
 
   // Load player profile & initialize targets
@@ -1373,13 +1483,133 @@ export default function App() {
       localStorage.setItem(HOSP_WATCH_IDS_KEY, JSON.stringify(backup.hospWatchIds));
     }
     if (typeof backup.warMode === 'boolean') {
-      setWarMode(backup.warMode);
+      setHudMode(backup.warMode ? 'expanded' : 'closed');
       localStorage.setItem(WAR_MODE_KEY, String(backup.warMode));
+    }
+    if (backup.spyReports && typeof backup.spyReports === 'object') {
+      setSpyMap(backup.spyReports);
+      localStorage.setItem(SPY_MAP_KEY, JSON.stringify(backup.spyReports));
+    }
+    if (backup.filterPresets && Array.isArray(backup.filterPresets)) {
+      setFilterPresets(backup.filterPresets);
+      localStorage.setItem(FILTER_PRESETS_KEY, JSON.stringify(backup.filterPresets));
+    }
+    if (backup.joinedWarRoomCode && typeof backup.joinedWarRoomCode === 'string') {
+      setJoinedWarRoomCode(backup.joinedWarRoomCode);
+      localStorage.setItem(WAR_ROOM_CODE_KEY, backup.joinedWarRoomCode);
     }
     if (backup.apiKey && !apiKey) {
       handleSaveKey(backup.apiKey);
     }
   };
+
+  // Filter Preset Handlers
+  const handleApplyFilterPreset = (preset: FilterPreset) => {
+    setFilters((prev) => ({ ...prev, ...preset.filters }));
+    if (typeof preset.isChainSaversOnly === 'boolean') {
+      setIsChainSaversOnly(preset.isChainSaversOnly);
+    }
+    pushGenericToast({
+      badge: 'Preset Applied',
+      title: preset.name,
+      subtitle: 'Target filter rules updated.',
+      detail: '',
+      tone: 'indigo',
+    });
+  };
+
+  const handleSaveFilterPreset = (name: string) => {
+    const newPreset: FilterPreset = {
+      id: `preset_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name,
+      filters: { ...filters },
+      isChainSaversOnly,
+      createdAt: Date.now(),
+    };
+    setFilterPresets((prev) => [newPreset, ...prev]);
+    pushGenericToast({
+      badge: 'Preset Saved',
+      title: name,
+      subtitle: 'Saved to filter presets strip.',
+      detail: '',
+      tone: 'emerald',
+    });
+  };
+
+  const handleDeleteFilterPreset = (id: string) => {
+    setFilterPresets((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  // Spy report handlers
+  const handleSaveSpyReports = (reports: SpyReport[]) => {
+    setSpyMap((prev) => {
+      const updated = { ...prev };
+      for (const r of reports) {
+        updated[r.playerId] = r;
+      }
+      return updated;
+    });
+  };
+
+  const handleSaveSingleSpyReport = (report: SpyReport) => {
+    setSpyMap((prev) => ({ ...prev, [report.playerId]: report }));
+  };
+
+  const handleRemoveSpyReport = (playerId: number) => {
+    setSpyMap((prev) => {
+      const updated = { ...prev };
+      delete updated[playerId];
+      return updated;
+    });
+  };
+
+  const handleClearAllSpies = () => {
+    setSpyMap({});
+    localStorage.removeItem(SPY_MAP_KEY);
+  };
+
+  // Compare toggle handler (max 3 targets)
+  const handleToggleCompare = (targetId: number) => {
+    setCompareTargetIds((prev) => {
+      if (prev.includes(targetId)) {
+        return prev.filter((id) => id !== targetId);
+      }
+      if (prev.length >= 3) {
+        pushGenericToast({
+          badge: 'Comparison Full',
+          title: 'Maximum 3 targets can be compared at once',
+          subtitle: 'Deselect a target or open comparison modal.',
+          detail: '',
+          tone: 'amber',
+        });
+        return prev;
+      }
+      return [...prev, targetId];
+    });
+  };
+
+  // Sample target online/offline activity window for detail modal timeline
+  useEffect(() => {
+    if (targets.length === 0) return;
+    const now = Date.now();
+    setActivitySamplesMap((prev) => {
+      const next = { ...prev };
+      for (const t of targets.slice(0, 100)) {
+        const cur = next[t.player_id] || [];
+        const lastActionState = t.last_action?.status || 'Offline';
+        const sample: TargetActivitySample = {
+          timestamp: now,
+          state: t.status?.state || 'Okay',
+          lastActionStatus:
+            lastActionState === 'Online' || lastActionState === 'Idle'
+              ? lastActionState
+              : 'Offline',
+        };
+        next[t.player_id] = [sample, ...cur.filter((s) => now - s.timestamp < 7 * 24 * 3600 * 1000)].slice(0, 20);
+      }
+      return next;
+    });
+  }, [targets]);
 
   // Filtered and Sorted Targets Calculation
   const filteredTargets = useMemo(() => {
@@ -1450,6 +1680,11 @@ export default function App() {
       }));
   }, [targets, bookmarkedIds, notesMap, tagsMap, playerStats]);
 
+  // Targets selected for side-by-side comparison
+  const compareTargetsList = useMemo(() => {
+    return filteredTargets.filter((t) => compareTargetIds.includes(t.player_id));
+  }, [filteredTargets, compareTargetIds]);
+
   // Per-target Win/Loss record computed from active + archived history
   const targetRecordsMap = useMemo(() => {
     const map: Record<number, { wins: number; losses: number; total: number; lastResult?: string }> = {};
@@ -1505,13 +1740,13 @@ export default function App() {
           onManualRefresh={handleManualRefresh}
           isRefreshing={isRefreshing}
           lastRefreshedAt={lastRefreshedAt}
-          onOpenChainTimer={() => setIsChainTimerOpen((prev) => !prev)}
+          onOpenChainHud={() =>
+            setHudMode((prev) => (prev === 'closed' ? 'mini' : prev === 'mini' ? 'expanded' : 'closed'))
+          }
           chainCount={chainCount}
-          isChainTimerOpen={isChainTimerOpen}
+          chainHudMode={hudMode}
           onOpenBackupModal={() => setIsBackupModalOpen(true)}
           onOpenShortcutsModal={() => setIsShortcutsModalOpen(true)}
-          isWarMode={warMode}
-          onToggleWarMode={() => setWarMode((prev) => !prev)}
           cloudSyncState={cloudSyncState}
         />
 
@@ -1535,7 +1770,7 @@ export default function App() {
           onDismiss={dismissGenericToast}
         />
 
-        <main className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 ${warMode ? 'py-4 pb-28' : 'py-6'}`}>
+        <main className={`max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 ${hudMode === 'expanded' ? 'py-4 pb-28' : 'py-6 pb-20 md:pb-6'}`}>
           {/* Authenticated Player Overview Card */}
           <PlayerProfileCard
             profile={playerProfile}
@@ -1576,7 +1811,6 @@ export default function App() {
               )}
 
               <TargetFilterBar
-
                 filters={filters}
                 onFilterChange={(updated) => setFilters((prev) => ({ ...prev, ...updated }))}
                 onResetFilters={() =>
@@ -1587,7 +1821,6 @@ export default function App() {
                     difficultyFilter: 'ALL',
                     statusFilter: 'ALL',
                     hiddenStatuses: [],
-
                     searchQuery: '',
                     sortBy: 'DAYS_OFFLINE',
                     sortOrder: 'desc',
@@ -1606,9 +1839,17 @@ export default function App() {
                 onCopyBBCode={handleCopyBBCode}
                 onToggleChainSaversOnly={() => setIsChainSaversOnly((prev) => !prev)}
                 isChainSaversOnly={isChainSaversOnly}
+                filterPresets={filterPresets}
+                onApplyPreset={handleApplyFilterPreset}
+                onSavePreset={handleSaveFilterPreset}
+                onDeletePreset={handleDeleteFilterPreset}
+                spyCount={Object.keys(spyMap).length}
+                onOpenSpyModal={() => setIsSpyModalOpen(true)}
+                compareCount={compareTargetIds.length}
+                onOpenCompareModal={() => setIsCompareModalOpen(true)}
               />
 
-              {!warMode && (
+              {hudMode !== 'expanded' && (
                 <>
                   <ChainRespectAnalytics
                     targets={filteredTargets}
@@ -1633,7 +1874,11 @@ export default function App() {
                   onToggleBookmark={handleToggleBookmark}
                   onMarkAttacked={handleMarkAttacked}
                   targetRecordsMap={targetRecordsMap}
-                  compact={warMode}
+                  compact={hudMode === 'expanded'}
+                  spyMap={spyMap}
+                  playerStats={playerStats}
+                  compareIds={compareTargetIds}
+                  onToggleCompare={handleToggleCompare}
                 />
               ) : (
                 <TargetGrid
@@ -1641,7 +1886,11 @@ export default function App() {
                   onSelectTarget={(t) => setSelectedTarget(t)}
                   onToggleBookmark={handleToggleBookmark}
                   onMarkAttacked={handleMarkAttacked}
-                  compact={warMode}
+                  compact={hudMode === 'expanded'}
+                  spyMap={spyMap}
+                  playerStats={playerStats}
+                  compareIds={compareTargetIds}
+                  onToggleCompare={handleToggleCompare}
                 />
               )}
             </>
@@ -1656,6 +1905,12 @@ export default function App() {
                 watchedFactions={watchedFactions}
                 onUpdateWatchedFactions={setWatchedFactions}
                 onAddTargets={handleAddScannedTargets}
+                spyMap={spyMap}
+                joinedWarRoomCode={joinedWarRoomCode}
+                onJoinedWarRoomChange={setJoinedWarRoomCode}
+                isSignedIn={Boolean(firebaseUser)}
+                currentUserUid={firebaseUser?.uid}
+                onOpenBackupModal={() => setIsBackupModalOpen(true)}
               />
               <FactionScannerModal
                 apiKey={apiKey}
@@ -1690,6 +1945,7 @@ export default function App() {
             <AbroadStockTab
               apiKey={apiKey}
               onOpenKeyModal={() => setIsKeyModalOpen(true)}
+              playerProfile={playerProfile}
               stockData={abroadStockData}
               loading={abroadLoading}
               syncing={abroadSyncing}
@@ -1735,6 +1991,11 @@ export default function App() {
       {/* Target Detail Modal */}
       <TargetDetailModal
         target={selectedTarget}
+        playerStats={playerStats}
+        spyReport={selectedTarget ? spyMap[selectedTarget.player_id] : undefined}
+        activitySamples={selectedTarget ? activitySamplesMap[selectedTarget.player_id] : undefined}
+        onSaveSpyReport={handleSaveSingleSpyReport}
+        onRemoveSpyReport={handleRemoveSpyReport}
         onClose={() => setSelectedTarget(null)}
         onToggleBookmark={handleToggleBookmark}
         onSaveNotes={handleSaveNotes}
@@ -1749,27 +2010,18 @@ export default function App() {
         onSaveKey={handleSaveKey}
       />
 
-      {/* Live Chain Countdown Timer Widget */}
-      <ChainTimerWidget
-        targets={targets}
-        onMarkAttacked={handleMarkAttacked}
-        isOpen={isChainTimerOpen}
-        onClose={() => setIsChainTimerOpen(false)}
-        chainCount={chainCount}
-        onChainCountChange={setChainCount}
-        apiKey={apiKey}
-      />
-
-      {/* Live Chain Run Bar (War Mode) */}
+      {/* Unified Live Chain HUD (Mini Floating Pill or Expanded Run Bar) */}
       <ChainRunBar
         targets={filteredTargets}
-        isActive={warMode}
-        onClose={() => setWarMode(false)}
+        hudMode={hudMode}
+        onHudModeChange={setHudMode}
         onMarkAttacked={handleMarkAttacked}
         onSelectTarget={(t) => setSelectedTarget(t)}
         chainCount={chainCount}
         onChainCountChange={setChainCount}
         apiKey={apiKey}
+        playerStats={playerStats}
+        spyMap={spyMap}
       />
 
       {/* Storage and Cloud Backup Modal */}
@@ -1786,10 +2038,46 @@ export default function App() {
         flightLogs={flightLogs}
         favoriteRoutes={favoriteRoutes}
         hospWatchIds={hospWatchIds}
-        warMode={warMode}
+        warMode={hudMode === 'expanded'}
+        spyReports={spyMap}
+        filterPresets={filterPresets}
+        joinedWarRoomCode={joinedWarRoomCode}
         cloudSyncState={cloudSyncState}
         lastCloudSyncAt={lastCloudSyncAt}
         onRestoreBackup={handleRestoreBackup}
+      />
+
+      {/* Bulk / Manual Spy Reports Import Modal */}
+      <SpyImportModal
+        isOpen={isSpyModalOpen}
+        onClose={() => setIsSpyModalOpen(false)}
+        spyMap={spyMap}
+        onSaveSpies={handleSaveSpyReports}
+        onRemoveSpy={handleRemoveSpyReport}
+        onClearAllSpies={handleClearAllSpies}
+      />
+
+      {/* Side-by-side Target Comparison Modal */}
+      <TargetComparisonModal
+        isOpen={isCompareModalOpen}
+        onClose={() => setIsCompareModalOpen(false)}
+        targets={compareTargetsList}
+        playerStats={playerStats}
+        spyMap={spyMap}
+        onRemoveCompare={handleToggleCompare}
+        onMarkAttacked={handleMarkAttacked}
+      />
+
+      {/* Mobile Bottom Navigation Bar */}
+      <MobileBottomNav
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        bookmarkCount={bookmarkedIds.length}
+        unreadAbroadAlertCount={unreadAbroadAlertCount}
+        hudMode={hudMode}
+        onCycleHudMode={() =>
+          setHudMode((prev) => (prev === 'closed' ? 'mini' : prev === 'mini' ? 'expanded' : 'closed'))
+        }
       />
 
       {/* Keyboard Shortcuts Legend Modal */}
@@ -1822,8 +2110,8 @@ export default function App() {
                 ['3', 'Items Abroad tab'],
                 ['4', 'Saved Hits queue'],
                 ['5', 'Attack History tab'],
-                ['C', 'Toggle Live Chain Timer'],
-                ['W', 'Toggle War Mode & Chain Run Bar'],
+                ['C', 'Toggle Chain Timer Mini HUD'],
+                ['W', 'Toggle Expanded Chain Run HUD'],
                 ['B', 'Open Backup & Sync'],
                 ['/', 'Focus search input'],
                 ['?', 'Toggle this shortcuts legend'],

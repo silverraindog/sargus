@@ -1,8 +1,8 @@
 import React from 'react';
-import { ExternalLink, Swords, Bookmark, Copy, Check, ShieldAlert, Award, Clock, DollarSign, Zap } from 'lucide-react';
-import { InactiveTarget } from '../types/torn';
+import { ExternalLink, Swords, Bookmark, Copy, Check, Clock, DollarSign, Eye, Scale } from 'lucide-react';
+import { BattleStats, InactiveTarget, SpyReport } from '../types/torn';
 import { formatStatNumber, getDifficultyBadgeStyle, getCountryFlag } from '../utils/ffscouter';
-import { calculateEstimatedMug, getHospitalStatus, calculateChainRespect } from '../utils/combatScouting';
+import { calculateEstimatedMug, getHospitalStatus, calculateChainRespect, simulateCombatOdds } from '../utils/combatScouting';
 
 interface TargetGridProps {
   targets: InactiveTarget[];
@@ -10,6 +10,10 @@ interface TargetGridProps {
   onToggleBookmark: (targetId: number) => void;
   onMarkAttacked: (targetId: number) => void;
   compact?: boolean;
+  spyMap?: Record<number, SpyReport>;
+  playerStats?: BattleStats | null;
+  compareIds?: number[];
+  onToggleCompare?: (targetId: number) => void;
 }
 
 export const TargetGrid: React.FC<TargetGridProps> = ({
@@ -18,6 +22,10 @@ export const TargetGrid: React.FC<TargetGridProps> = ({
   onToggleBookmark,
   onMarkAttacked,
   compact = false,
+  spyMap = {},
+  playerStats = null,
+  compareIds = [],
+  onToggleCompare,
 }) => {
   const [copiedId, setCopiedId] = React.useState<number | null>(null);
 
@@ -38,6 +46,9 @@ export const TargetGrid: React.FC<TargetGridProps> = ({
         const isAbroad = target.status.state === 'Abroad' || country.toLowerCase() !== 'torn';
         const hosp = getHospitalStatus(target);
         const mug = calculateEstimatedMug(target);
+        const spy = spyMap[target.player_id];
+        const sim = simulateCombatOdds(playerStats, target, spy);
+        const isComparing = compareIds.includes(target.player_id);
 
         return (
           <div
@@ -53,8 +64,14 @@ export const TargetGrid: React.FC<TargetGridProps> = ({
                     {target.level}
                   </div>
                   <div>
-                    <h3 className="font-bold text-white text-base group-hover:text-red-400 transition-colors flex items-center gap-1.5">
+                    <h3 className="font-bold text-white text-base group-hover:text-red-400 transition-colors flex items-center gap-1.5 flex-wrap">
                       <span>{target.name}</span>
+                      {spy && (
+                        <span className="px-1.5 py-0.2 rounded text-[9px] font-mono bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 inline-flex items-center gap-0.5">
+                          <Eye className="w-2.5 h-2.5" />
+                          SPIED
+                        </span>
+                      )}
                       <a
                         href={target.profileUrl}
                         target="_blank"
@@ -119,9 +136,10 @@ export const TargetGrid: React.FC<TargetGridProps> = ({
               {/* Stat breakdown box */}
               <div className={`bg-slate-950/80 ${compact ? 'p-2 space-y-1 mb-2.5' : 'p-2.5 space-y-1.5 mb-3'} rounded-lg border border-slate-800/80 font-mono text-xs`}>
                 <div className="flex items-center justify-between">
-                  <span className="text-slate-400">EST. BATTLE STATS:</span>
+                  <span className="text-slate-400">{spy ? 'SPIED STATS:' : 'EST. BATTLE STATS:'}</span>
                   <span className="text-emerald-400 font-extrabold text-sm">
-                    ~{formatStatNumber(target.ffScouter.estimatedTotalStats)} BS
+                    {spy ? '' : '~'}
+                    {formatStatNumber(target.ffScouter.estimatedTotalStats)} BS · {sim.winProbability}%
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-[11px]">
@@ -157,6 +175,23 @@ export const TargetGrid: React.FC<TargetGridProps> = ({
 
             {/* Attack Action Bar */}
             <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+              {onToggleCompare && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleCompare(target.player_id);
+                  }}
+                  className={`px-2 py-1.5 rounded-lg border text-xs font-mono flex items-center gap-1 transition-colors cursor-pointer ${
+                    isComparing
+                      ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                      : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
+                  }`}
+                  title={isComparing ? 'Remove from comparison' : 'Compare target'}
+                >
+                  <Scale className="w-3.5 h-3.5" />
+                </button>
+              )}
+
               <button
                 onClick={(e) => handleCopyLink(target, e)}
                 className="px-2.5 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-300 text-xs font-mono border border-slate-800 flex items-center gap-1 transition-colors"

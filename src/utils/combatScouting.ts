@@ -1,4 +1,11 @@
-import { InactiveTarget } from '../types/torn';
+import {
+  BattleStats,
+  CombatSimulation,
+  DifficultyLevel,
+  InactiveTarget,
+  SpyReport,
+  TargetActivitySample,
+} from '../types/torn';
 import { formatStatNumber } from './ffscouter';
 
 export interface MugEstimate {
@@ -173,6 +180,284 @@ export function calculateChainRespect(target: InactiveTarget): { respect: number
     respect,
     label: `${respect.toFixed(2)} rep`,
     badgeBg,
+  };
+}
+
+export function applySpyOverride(
+  target: InactiveTarget,
+  playerStats: BattleStats | null,
+  spyMap: Record<number, SpyReport>
+): InactiveTarget & { isSpied?: boolean; spyReport?: SpyReport } {
+  const spy = spyMap?.[target.player_id];
+  if (!spy || spy.total <= 0) {
+    return target;
+  }
+
+  const playerTotal = playerStats && playerStats.total > 0 ? playerStats.total : 50000;
+  const statRatio = spy.total / playerTotal;
+  const state = target.status?.state || 'Okay';
+  const isUnavailable =
+    state === 'Hospital' || state === 'Jail' || state === 'Traveling' || state === 'Abroad';
+
+  let difficulty: DifficultyLevel = target.ffScouter.difficulty;
+  let difficultyLabel = target.ffScouter.difficultyLabel;
+  let estimatedFFMultiplier = 1.0;
+
+  if (isUnavailable) {
+    difficulty = 'UNAVAILABLE';
+    difficultyLabel = state.toUpperCase();
+    estimatedFFMultiplier = 0;
+  } else if (statRatio < 0.35) {
+    difficulty = 'VERY_EASY';
+    difficultyLabel = 'VERY EASY (Spied)';
+    estimatedFFMultiplier = Number((1.0 + (1 - statRatio) * 0.3).toFixed(1));
+  } else if (statRatio < 0.75) {
+    difficulty = 'EASY';
+    difficultyLabel = 'EASY (Spied)';
+    estimatedFFMultiplier = Number((1.4 + (0.75 - statRatio) * 1.5).toFixed(1));
+  } else if (statRatio < 1.25) {
+    difficulty = 'MEDIUM';
+    difficultyLabel = 'FAIR FIGHT (Spied)';
+    estimatedFFMultiplier = Number((2.0 + (1.25 - statRatio) * 2.0).toFixed(1));
+  } else if (statRatio < 2.0) {
+    difficulty = 'HARD';
+    difficultyLabel = 'HARD (Spied)';
+    estimatedFFMultiplier = 3.0;
+  } else {
+    difficulty = 'DANGER';
+    difficultyLabel = 'DANGER (Spied)';
+    estimatedFFMultiplier = 3.0;
+  }
+
+  return {
+    ...target,
+    isSpied: true,
+    spyReport: spy,
+    ffScouter: {
+      ...target.ffScouter,
+      estimatedTotalStats: spy.total,
+      minEstStats: spy.total,
+      maxEstStats: spy.total,
+      statRatio,
+      difficulty,
+      difficultyLabel,
+      estimatedFFMultiplier,
+      confidence: 'High',
+    },
+  };
+}
+
+export function simulateCombatOdds(
+  playerStats: BattleStats | null,
+  target: InactiveTarget,
+  spy?: SpyReport
+): CombatSimulation {
+  const playerTotal = playerStats && playerStats.total > 0 ? playerStats.total : 50000;
+  const targetTotal = Math.max(10, spy?.total || target.ffScouter?.estimatedTotalStats || 10000);
+  const edgeRatio = playerTotal / targetTotal;
+
+  // Logistic curve tuned for Torn fair-fight stat advantage
+  const logAdvantage = Math.log10(Math.max(0.05, edgeRatio));
+  let rawProb = 100 / (1 + Math.exp(-3.8 * logAdvantage));
+
+  const edgeNotes: string[] = [];
+  if (spy?.total) {
+    edgeNotes.push('Backed by verified spy battle stats');
+  } else {
+    edgeNotes.push('Estimated from FFScouter heuristics');
+  }
+
+  if (playerStats && spy?.speed && spy?.defense) {
+    if (playerStats.speed > spy.dexterity! * 1.4 && spy.dexterity) {
+      rawProb += 4;
+      edgeNotes.push('Strong hit accuracy edge (Speed > target Dex)');
+    }
+    if (playerStats.strength > spy.defense * 1.5) {
+      rawProb += 4;
+      edgeNotes.push('High armor-penetration margin (Str > target Def)');
+    }
+  } else if (edgeRatio >= 1.5) {
+    edgeNotes.push(`${edgeRatio.toFixed(1)}x overall stat advantage`);
+  } else if (edgeRatio < 0.8) {
+    edgeNotes.push('Target out-stats you — bring temps/boosts');
+  }
+
+  const winProbability = Math.min(99, Math.max(2, Math.round(rawProb)));
+  const expectedTurns = edgeRatio >= 3 ? 2 : edgeRatio >= 1.5 ? 4 : edgeRatio >= 0.9 ? 8 : 14;
+  const expectedRespect = calculateChainRespect(target).respect;
+  const energyRoi = Number(((expectedRespect * (winProbability / 100)) / 25 * 100).toFixed(2));
+
+  let verdict: CombatSimulation['verdict'] = 'Even';
+  if (winProbability >= 90) verdict = 'Dominant';
+  else if (winProbability >= 72) verdict = 'Favored';
+  else if (winProbability >= 48) verdict = 'Even';
+  else if (winProbability >= 25) verdict = 'Risky';
+  else verdict = 'Outmatched';
+
+  return {
+    winProbability,
+    expectedTurns,
+    expectedRespect,
+    energyRoi,
+    verdict,
+    edgeNotes: edgeNotes.slice(0, 3),
+  };
+}
+
+function parseStatToken(raw?: string | number): number | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw === 'number') return isFinite(raw) && raw >= 0 ? Math.round(raw) : undefined;
+  const cleaned = String(raw).trim().toLowerCase().replace(/,/g, '');
+  if (!cleaned) return undefined;
+  const match = cleaned.match(/^(\d+(?:\.\d+)?)\s*([kmb])?$/);
+  if (!match) return undefined;
+  const num = parseFloat(match[1]);
+  const suffix = match[2];
+  const mult = suffix === 'b' ? 1_000_000_000 : suffix === 'm' ? 1_000_000 : suffix === 'k' ? 1_000 : 1;
+  return Math.round(num * mult);
+}
+
+export function parseBulkSpyReports(raw: string): SpyReport[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  const results: SpyReport[] = [];
+  const now = Date.now();
+
+  // Attempt JSON array or object first
+  if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const list = Array.isArray(parsed)
+        ? parsed
+        : Object.entries(parsed).map(([k, v]) =>
+            typeof v === 'object' && v !== null ? { playerId: Number(k), ...(v as any) } : { playerId: Number(k), total: v }
+          );
+
+      for (const item of list) {
+        const playerId = Number(item.playerId ?? item.player_id ?? item.id ?? 0);
+        if (!playerId || isNaN(playerId)) continue;
+        const strength = parseStatToken(item.strength ?? item.str);
+        const defense = parseStatToken(item.defense ?? item.def);
+        const speed = parseStatToken(item.speed ?? item.spd);
+        const dexterity = parseStatToken(item.dexterity ?? item.dex);
+        const explicitTotal = parseStatToken(item.total ?? item.bs ?? item.battleStats);
+        const summed = (strength || 0) + (defense || 0) + (speed || 0) + (dexterity || 0);
+        const total = explicitTotal || summed;
+        if (total > 0) {
+          results.push({
+            playerId,
+            strength,
+            defense,
+            speed,
+            dexterity,
+            total,
+            spiedAt: now,
+            source: 'tornstats',
+          });
+        }
+      }
+      if (results.length > 0) return results;
+    } catch {
+      // Fall through to line-by-line parser
+    }
+  }
+
+  for (const line of trimmed.split(/\r?\n/)) {
+    const row = line.trim();
+    if (!row) continue;
+
+    // Extract detailed format: Name [182763] Str: 10k Def: 12k Spd: 11k Dex: 9k Total: 42k
+    const bracketId = row.match(/\[(\d{3,10})\]/);
+    const strMatch = row.match(/\bstr(?:ength)?\s*[:=]?\s*([\d.,]+[kmb]?)/i);
+    const defMatch = row.match(/\bdef(?:ense)?\s*[:=]?\s*([\d.,]+[kmb]?)/i);
+    const spdMatch = row.match(/\bspd|speed\s*[:=]?\s*([\d.,]+[kmb]?)/i);
+    const dexMatch = row.match(/\bdex(?:terity)?\s*[:=]?\s*([\d.,]+[kmb]?)/i);
+    const totMatch = row.match(/\btot(?:al)?\s*[:=]?\s*([\d.,]+[kmb]?)/i);
+
+    if (bracketId && (strMatch || defMatch || spdMatch || dexMatch || totMatch)) {
+      const playerId = parseInt(bracketId[1], 10);
+      const strength = parseStatToken(strMatch?.[1]);
+      const defense = parseStatToken(defMatch?.[1]);
+      const speed = parseStatToken(spdMatch?.[1]);
+      const dexterity = parseStatToken(dexMatch?.[1]);
+      const total =
+        parseStatToken(totMatch?.[1]) ||
+        (strength || 0) + (defense || 0) + (speed || 0) + (dexterity || 0);
+      if (playerId > 0 && total > 0) {
+        results.push({ playerId, strength, defense, speed, dexterity, total, spiedAt: now, source: 'manual' });
+        continue;
+      }
+    }
+
+    // CSV / TSV / colon formats:
+    // "182763, 45200" OR "182763: 45.2k" OR "182763, 10k, 12k, 11k, 9k"
+    const parts = row.split(/[\s,;:\t|]+/).filter(Boolean);
+    const idCandidate = parseInt(parts[0]?.replace(/\D/g, '') || '', 10);
+    if (!idCandidate || idCandidate < 10) continue;
+
+    if (parts.length >= 5) {
+      const strength = parseStatToken(parts[1]);
+      const defense = parseStatToken(parts[2]);
+      const speed = parseStatToken(parts[3]);
+      const dexterity = parseStatToken(parts[4]);
+      const total = (strength || 0) + (defense || 0) + (speed || 0) + (dexterity || 0);
+      if (total > 0) {
+        results.push({ playerId: idCandidate, strength, defense, speed, dexterity, total, spiedAt: now, source: 'manual' });
+      }
+    } else if (parts.length >= 2) {
+      const total = parseStatToken(parts[1]);
+      if (total && total > 0) {
+        results.push({ playerId: idCandidate, total, spiedAt: now, source: 'manual' });
+      }
+    }
+  }
+
+  return results;
+}
+
+export function summarizeActivityWindow(samples: TargetActivitySample[]): {
+  windowLabel: string;
+  onlineCount: number;
+  totalSamples: number;
+  bestHitNote: string;
+} {
+  if (!samples || samples.length === 0) {
+    return {
+      windowLabel: 'Sampling started',
+      onlineCount: 0,
+      totalSamples: 0,
+      bestHitNote: 'Keep target active across refreshes to map online habits.',
+    };
+  }
+
+  const onlineSamples = samples.filter((s) => s.lastActionStatus !== 'Offline');
+  const onlinePct = Math.round((onlineSamples.length / samples.length) * 100);
+
+  if (onlineSamples.length === 0) {
+    return {
+      windowLabel: '100% Offline',
+      onlineCount: 0,
+      totalSamples: samples.length,
+      bestHitNote: 'Zero online detections across recent polls — safe any hour.',
+    };
+  }
+
+  // Group observed online hours in UTC
+  const hourBuckets = new Map<number, number>();
+  for (const s of onlineSamples) {
+    const h = new Date(s.timestamp).getHours();
+    hourBuckets.set(h, (hourBuckets.get(h) || 0) + 1);
+  }
+  const peakHour = [...hourBuckets.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+
+  return {
+    windowLabel: `${onlinePct}% Active`,
+    onlineCount: onlineSamples.length,
+    totalSamples: samples.length,
+    bestHitNote:
+      peakHour !== undefined
+        ? `Observed active near ${String(peakHour).padStart(2, '0')}:00 local — hit outside that window.`
+        : 'Sporadic recent activity observed.',
   };
 }
 

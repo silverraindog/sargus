@@ -27,9 +27,11 @@ import {
   Flame,
   Sparkles,
   Calculator,
+  Store,
 } from 'lucide-react';
 import { AdvancedCargoCalculatorModal } from './AdvancedCargoCalculatorModal';
 import { AbroadFlightLedger } from './AbroadFlightLedger';
+import { MarketDealRadar } from './MarketDealRadar';
 import {
   ResponsiveContainer,
   ComposedChart,
@@ -64,11 +66,18 @@ import {
   formatFlightMinutes,
   getBestAbroadRuns,
 } from '../utils/travelPlanner';
-import { FavoriteFlightRoute, FlightLogEntry, FlightSpeedMode, TravelPlannerConfig } from '../types/torn';
+import {
+  FavoriteFlightRoute,
+  FlightLogEntry,
+  FlightSpeedMode,
+  PlayerProfile,
+  TravelPlannerConfig,
+} from '../types/torn';
 
 interface AbroadStockTabProps {
   apiKey?: string;
   onOpenKeyModal?: () => void;
+  playerProfile?: PlayerProfile | null;
   stockData: AbroadStockResponse | null;
   loading: boolean;
   syncing: boolean;
@@ -186,7 +195,9 @@ const ChartTooltip = ({ active, payload }: { active?: boolean; payload?: any[] }
 };
 
 export const AbroadStockTab: React.FC<AbroadStockTabProps> = ({
+  apiKey,
   onOpenKeyModal,
+  playerProfile = null,
   stockData,
   loading,
   syncing,
@@ -220,9 +231,14 @@ export const AbroadStockTab: React.FC<AbroadStockTabProps> = ({
   const [timeWindow, setTimeWindow] = useState<TimeWindow>('168h');
   const [seriesMode, setSeriesMode] = useState<SeriesMode>('combined');
 
-  // Advanced Cargo Calculator Modal & Flight Ledger State
+  // Advanced Cargo Calculator Modal, Flight Ledger & Market Radar State
   const [isCargoModalOpen, setIsCargoModalOpen] = useState<boolean>(false);
   const [showFlightLedger, setShowFlightLedger] = useState<boolean>(false);
+  const [showMarketRadar, setShowMarketRadar] = useState<boolean>(false);
+  const isActivelyFlying = Boolean(
+    playerProfile?.travel?.destination &&
+    (playerProfile.travel.time_left > 0 || playerProfile.travel.destination.toLowerCase() !== 'torn')
+  );
 
   // Browser Notification & Threshold Alert Panel State
   const [showAlertsPanel, setShowAlertsPanel] = useState<boolean>(false);
@@ -652,6 +668,19 @@ export const AbroadStockTab: React.FC<AbroadStockTabProps> = ({
           )}
 
           <button
+            onClick={() => setShowMarketRadar((prev) => !prev)}
+            className={`px-3.5 py-2 rounded-xl font-mono text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
+              showMarketRadar || isActivelyFlying
+                ? 'bg-sky-500/20 border-sky-500/50 text-sky-200'
+                : 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-200'
+            }`}
+            title="Live Torn Bazaar/Item Market Spreads & Active Flight Assistant"
+          >
+            <Store className="w-3.5 h-3.5 text-sky-400" />
+            <span>{isActivelyFlying ? 'Flight & Spreads' : 'Market Radar'}</span>
+          </button>
+
+          <button
             onClick={() => setShowFlightLedger((prev) => !prev)}
             className={`px-3.5 py-2 rounded-xl font-mono text-xs font-bold flex items-center gap-1.5 border transition-all cursor-pointer ${
               showFlightLedger
@@ -699,6 +728,23 @@ export const AbroadStockTab: React.FC<AbroadStockTabProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Live Flight Assistant & Bazaar/Item Market Spread Radar */}
+      {(showMarketRadar || isActivelyFlying) && (
+        <MarketDealRadar
+          apiKey={apiKey}
+          items={items}
+          travelConfig={travelConfig}
+          playerProfile={playerProfile}
+          flightLogs={flightLogs}
+          onUpdateFlightLogs={onUpdateFlightLogs}
+          onSelectItem={(key) => {
+            setSelectedItemKey(key);
+            detailPanelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }}
+          onOpenKeyModal={onOpenKeyModal}
+        />
+      )}
 
       {/* Flight Profit Ledger, Favorite Routes & ETA Predictions */}
       {showFlightLedger && onUpdateFlightLogs && onUpdateFavoriteRoutes && (

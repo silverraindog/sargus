@@ -13,15 +13,30 @@ import {
   Zap,
   ArrowDownToLine,
   AlertCircle,
+  Radio,
+  Copy,
+  LogOut,
+  Eye,
+  Lock,
 } from 'lucide-react';
-import { BattleStats, InactiveTarget, WatchedFaction } from '../types/torn';
+import { BattleStats, InactiveTarget, SpyReport, WarClaim, WatchedFaction } from '../types/torn';
 import { scanFactionMembers } from '../services/tornApi';
 import {
+  applySpyOverride,
   calculateChainRespect,
   formatDiscordShare,
   getHospitalStatus,
+  simulateCombatOdds,
 } from '../utils/combatScouting';
 import { formatStatNumber, getDifficultyBadgeStyle } from '../utils/ffscouter';
+import {
+  claimWarTarget,
+  createOrUpdateWarRoom,
+  fetchWarRoom,
+  generateWarRoomCode,
+  releaseWarTargetClaim,
+  subscribeToWarRoomClaims,
+} from '../services/firebaseService';
 
 interface WarRoomPanelProps {
   apiKey: string;
@@ -29,6 +44,12 @@ interface WarRoomPanelProps {
   watchedFactions: WatchedFaction[];
   onUpdateWatchedFactions: (next: WatchedFaction[]) => void;
   onAddTargets: (targets: InactiveTarget[]) => void;
+  spyMap?: Record<number, SpyReport>;
+  joinedWarRoomCode?: string;
+  onJoinedWarRoomChange?: (code: string) => void;
+  isSignedIn?: boolean;
+  currentUserUid?: string | null;
+  onOpenBackupModal?: () => void;
 }
 
 export const WarRoomPanel: React.FC<WarRoomPanelProps> = ({
@@ -37,6 +58,12 @@ export const WarRoomPanel: React.FC<WarRoomPanelProps> = ({
   watchedFactions,
   onUpdateWatchedFactions,
   onAddTargets,
+  spyMap = {},
+  joinedWarRoomCode = '',
+  onJoinedWarRoomChange,
+  isSignedIn = false,
+  currentUserUid = null,
+  onOpenBackupModal,
 }) => {
   const [newFactionId, setNewFactionId] = useState('');
   const [newFactionNote, setNewFactionNote] = useState('');
@@ -52,7 +79,15 @@ export const WarRoomPanel: React.FC<WarRoomPanelProps> = ({
   const [sortBy, setSortBy] = useState<'soonest' | 'respect' | 'easiest'>('soonest');
   const [, setTick] = useState(0);
 
-  // Live 1s countdown ticker for hospitalized enemies
+  // Shared Firebase War Room state
+  const [roomInput, setRoomInput] = useState('');
+  const [roomBusy, setRoomBusy] = useState(false);
+  const [roomError, setRoomError] = useState('');
+  const [copiedRoomCode, setCopiedRoomCode] = useState(false);
+  const [warClaims, setWarClaims] = useState<Record<number, WarClaim>>({});
+  const [claimingId, setClaimingId] = useState<number | null>(null);
+
+  // Live 1s countdown ticker for hospitalized enemies & claim expiry timers
   useEffect(() => {
     const id = window.setInterval(() => setTick((t) => t + 1), 1000);
     return () => window.clearInterval(id);
@@ -63,6 +98,20 @@ export const WarRoomPanel: React.FC<WarRoomPanelProps> = ({
       setActiveFactionId(watchedFactions[0].factionId);
     }
   }, [watchedFactions, activeFactionId]);
+
+  // Subscribe to live War Room target claims
+  useEffect(() => {
+    if (!joinedWarRoomCode || !isSignedIn) {
+      setWarClaims({});
+      return;
+    }
+    const unsub = subscribeToWarRoomClaims(
+      joinedWarRoomCode,
+      (claims) => setWarClaims(claims),
+      (err) => setRoomError(err.message || 'Failed to sync War Room claims.')
+    );
+    return () => unsub();
+  }, [joinedWarRoomCode, isSignedIn]);
 
   const handleScanWatched = async (fid: number) => {
     if (!apiKey) {
@@ -142,12 +191,94 @@ export const WarRoomPanel: React.FC<WarRoomPanelProps> = ({
     }
   };
 
-  const activeRoster = useMemo(
-    () => (activeFactionId !== null ? rosters[activeFactionId] || [] : []),
-    [activeFactionId, rosters]
-  );
-
   const activeFaction = watchedFactions.find((f) => f.factionId === activeFactionId) || null;
+
+  const handleCreateSharedRoom = async () => {
+    if (!isSignedIn) {
+      onOpenBackupModal?.();
+      return;
+    }
+    const targetFactionId = activeFaction?.factionId || watchedFactions[0]?.factionId || 9999;
+    const targetFactionName = activeFaction?.name || watchedFactions[0]?.name || 'Shared War Room';
+    setRoomBusy(true);
+    setRoomError('');
+    try {
+      const code = generateWarRoomCode();
+      await createOrUpdateWarRoom(code, targetFactionId, targetFactionName);
+      onJoinedWarRoomChange?.(code);
+    } catch (err: any) {
+      setRoomError(err?.message || 'Failed to create shared War Room.');
+    } finally {
+      setRoomBusy(false);
+    }
+  };
+
+  const handleJoinSharedRoom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isSignedIn) {
+      onOpenBackupModal?.();
+      return;
+    }
+    const clean = roomInput.trim().toUpperCase();
+    if (clean.length < 4) {
+      setRoomError('Enter a valid War Room code.');
+      return;
+    }
+    setRoomBusy(true);
+    setRoomError('');
+    try {
+      const room = await fetchWarRoom(clean);
+      if (!room) {
+        setRoomError(`No active War Room found with code "${clean}".`);
+        return;
+      }
+      onJoinedWarRoomChange?.(room.roomCode);
+      setRoomInput('');
+      if (room.factionId && room.factionId > 0) {
+        if (!watchedFactions.some((f) => f.factionId === room.factionId)) {
+          onUpdateWatchedFactions([
+            {
+              factionId: room.factionId,
+              name: room.factionName || `Faction #${room.factionId}`,
+              notes: `Shared Room ${room.roomCode}`,
+              addedAt: Date.now(),
+            },
+            ...watchedFactions,
+          ]);
+        }
+        setActiveFactionId(room.factionId);
+      }
+    } catch (err: any) {
+      setRoomError(err?.message || 'Failed to join shared War Room.');
+    } finally {
+      setRoomBusy(false);
+    }
+  };
+
+  const handleToggleClaim = async (member: InactiveTarget, existingClaim?: WarClaim) => {
+    if (!joinedWarRoomCode || !isSignedIn) {
+      onOpenBackupModal?.();
+      return;
+    }
+    setClaimingId(member.player_id);
+    setRoomError('');
+    try {
+      if (existingClaim && existingClaim.claimedByUid === currentUserUid) {
+        await releaseWarTargetClaim(joinedWarRoomCode, member.player_id);
+      } else {
+        await claimWarTarget(joinedWarRoomCode, member.player_id, member.name, 'Incoming hit');
+      }
+    } catch (err: any) {
+      setRoomError(err?.message || 'Unable to update target claim.');
+    } finally {
+      setClaimingId(null);
+    }
+  };
+
+  const activeRoster = useMemo(() => {
+    const raw = activeFactionId !== null ? rosters[activeFactionId] || [] : [];
+    return raw.map((m) => applySpyOverride(m, playerStats, spyMap));
+  }, [activeFactionId, rosters, playerStats, spyMap]);
 
   const summary = useMemo(() => {
     let ready = 0;
@@ -214,6 +345,11 @@ export const WarRoomPanel: React.FC<WarRoomPanelProps> = ({
     });
   }, [activeRoster, statusFilter, sortBy]);
 
+  const activeClaimsCount = useMemo(() => {
+    const now = Date.now();
+    return Object.values(warClaims).filter((c) => c.expiresAt > now).length;
+  }, [warClaims]);
+
   return (
     <div className="bg-slate-900 border border-red-500/30 rounded-2xl p-4 sm:p-5 shadow-xl space-y-4 font-mono">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-800">
@@ -229,11 +365,106 @@ export const WarRoomPanel: React.FC<WarRoomPanelProps> = ({
               </span>
             </h3>
             <p className="text-[11px] text-slate-400">
-              Pin enemy factions, track hospital release timers live, and push ready hits to your queue.
+              Pin enemy factions, track hospital release timers live, and coordinate real-time hit claims.
             </p>
           </div>
         </div>
       </div>
+
+      {/* Shared Firebase War Room Collaboration Bar */}
+      <div className="bg-slate-950/80 border border-indigo-500/30 rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="p-1.5 rounded-lg bg-indigo-500/20 border border-indigo-500/40 text-indigo-300 shrink-0">
+            <Radio className={`w-4 h-4 ${joinedWarRoomCode && isSignedIn ? 'animate-pulse text-emerald-400' : ''}`} />
+          </div>
+          <div className="text-xs">
+            <div className="font-bold text-white flex items-center gap-2">
+              <span>Shared Faction War Board</span>
+              {joinedWarRoomCode && (
+                <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px]">
+                  {joinedWarRoomCode} · {activeClaimsCount} live claim{activeClaimsCount === 1 ? '' : 's'}
+                </span>
+              )}
+            </div>
+            <div className="text-[10px] text-slate-400">
+              {isSignedIn
+                ? joinedWarRoomCode
+                  ? 'Claims sync live across every faction mate in this room for 5 minutes.'
+                  : 'Create a shared room code or join one so faction mates can claim hits without double-hitting.'
+                : 'Sign in with Google via Cloud Sync to create or join a live shared War Room.'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {!isSignedIn ? (
+            <button
+              type="button"
+              onClick={() => onOpenBackupModal?.()}
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer"
+            >
+              Sign In for Shared Board
+            </button>
+          ) : joinedWarRoomCode ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(joinedWarRoomCode);
+                  setCopiedRoomCode(true);
+                  setTimeout(() => setCopiedRoomCode(false), 2000);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-indigo-300 text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedRoomCode ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedRoomCode ? 'Copied Code' : `Copy ${joinedWarRoomCode}`}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onJoinedWarRoomChange?.('')}
+                className="px-2.5 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 border border-rose-800 text-rose-300 text-xs flex items-center gap-1 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Leave Room</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <form onSubmit={handleJoinSharedRoom} className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={roomInput}
+                  onChange={(e) => setRoomInput(e.target.value.toUpperCase())}
+                  placeholder="Room code (WAR-XXXX)"
+                  className="px-2.5 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-xs text-white placeholder:text-slate-600 focus:outline-none focus:border-indigo-500 w-36"
+                />
+                <button
+                  type="submit"
+                  disabled={roomBusy}
+                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  Join
+                </button>
+              </form>
+              <button
+                type="button"
+                onClick={handleCreateSharedRoom}
+                disabled={roomBusy}
+                className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer"
+              >
+                {roomBusy ? 'Creating...' : 'Create Shared Room'}
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {roomError && (
+        <div className="p-2.5 bg-rose-950/60 border border-rose-800 rounded-lg text-rose-300 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{roomError}</span>
+        </div>
+      )}
 
       {/* Add Enemy Faction Form */}
       <form onSubmit={handleAddFaction} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -474,6 +705,13 @@ export const WarRoomPanel: React.FC<WarRoomPanelProps> = ({
                       const rep = calculateChainRespect(m);
                       const diff = getDifficultyBadgeStyle(m.ffScouter.difficulty);
                       const isReady = (m.status?.state || 'Okay').toLowerCase() === 'okay';
+                      const spy = spyMap[m.player_id];
+                      const sim = simulateCombatOdds(playerStats, m, spy);
+                      const claim = warClaims[m.player_id];
+                      const claimSecsLeft = claim ? Math.max(0, Math.floor((claim.expiresAt - Date.now()) / 1000)) : 0;
+                      const isClaimActive = Boolean(claim && claimSecsLeft > 0);
+                      const isMine = Boolean(isClaimActive && claim?.claimedByUid === currentUserUid);
+
                       return (
                         <div
                           key={m.player_id}
@@ -484,19 +722,40 @@ export const WarRoomPanel: React.FC<WarRoomPanelProps> = ({
                               {m.level}
                             </span>
                             <div className="min-w-0">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
                                 <span className="font-sans font-bold text-slate-100 truncate">
                                   {m.name}
                                 </span>
+                                {spy && (
+                                  <span className="text-[9px] px-1 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 inline-flex items-center gap-0.5 font-bold">
+                                    <Eye className="w-2.5 h-2.5" />
+                                    SPIED
+                                  </span>
+                                )}
                                 <span className={`text-[10px] px-1.5 rounded border ${rep.badgeBg}`}>
                                   {rep.label}
                                 </span>
                                 <span className={`hidden sm:inline text-[10px] px-1.5 rounded border ${diff.badgeBg}`}>
-                                  {m.ffScouter.difficultyLabel}
+                                  {sim.winProbability}%
                                 </span>
+                                {isClaimActive && claim && (
+                                  <span
+                                    className={`text-[10px] px-1.5 py-0.2 rounded border inline-flex items-center gap-1 font-bold ${
+                                      isMine
+                                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                        : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                    }`}
+                                  >
+                                    <Lock className="w-2.5 h-2.5" />
+                                    {isMine ? 'Claimed by You' : claim.claimedByName} · {Math.floor(claimSecsLeft / 60)}m{String(claimSecsLeft % 60).padStart(2, '0')}s
+                                  </span>
+                                )}
                               </div>
                               <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                                <span>~{formatStatNumber(m.ffScouter.estimatedTotalStats)} BS</span>
+                                <span>
+                                  {spy ? '' : '~'}
+                                  {formatStatNumber(m.ffScouter.estimatedTotalStats)} BS
+                                </span>
                                 {hosp.isHospital ? (
                                   <span
                                     className={`inline-flex items-center gap-1 font-bold ${
@@ -515,19 +774,45 @@ export const WarRoomPanel: React.FC<WarRoomPanelProps> = ({
                             </div>
                           </div>
 
-                          <a
-                            href={m.attackUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 border transition-colors ${
-                              isReady || (hosp.isHospital && hosp.secondsLeft === 0)
-                                ? 'bg-red-600 hover:bg-red-500 text-white border-red-400/50'
-                                : 'bg-slate-900 hover:bg-slate-800 text-slate-400 border-slate-700'
-                            }`}
-                          >
-                            <Swords className="w-3 h-3" />
-                            <span>Attack</span>
-                          </a>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {joinedWarRoomCode && isSignedIn && (
+                              <button
+                                type="button"
+                                disabled={claimingId === m.player_id}
+                                onClick={() => handleToggleClaim(m, claim)}
+                                className={`px-2 py-1.5 rounded-lg text-[10px] font-bold border transition-colors cursor-pointer ${
+                                  isMine
+                                    ? 'bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-500/40'
+                                    : isClaimActive
+                                    ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'
+                                    : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                                }`}
+                                title={isMine ? 'Release your hit claim' : 'Claim this target for 5 minutes'}
+                              >
+                                {claimingId === m.player_id
+                                  ? '...'
+                                  : isMine
+                                  ? 'Release'
+                                  : isClaimActive
+                                  ? 'Steal Claim'
+                                  : 'Claim (5m)'}
+                              </button>
+                            )}
+
+                            <a
+                              href={m.attackUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0 border transition-colors ${
+                                isReady || (hosp.isHospital && hosp.secondsLeft === 0)
+                                  ? 'bg-red-600 hover:bg-red-500 text-white border-red-400/50'
+                                  : 'bg-slate-900 hover:bg-slate-800 text-slate-400 border-slate-700'
+                              }`}
+                            >
+                              <Swords className="w-3 h-3" />
+                              <span>Attack</span>
+                            </a>
+                          </div>
                         </div>
                       );
                     })}
@@ -546,3 +831,4 @@ export const WarRoomPanel: React.FC<WarRoomPanelProps> = ({
     </div>
   );
 };
+

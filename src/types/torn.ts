@@ -375,6 +375,80 @@ export interface FavoriteFlightRoute {
   createdAt: number;
 }
 
+export interface SpyReport {
+  playerId: number;
+  strength?: number;
+  defense?: number;
+  speed?: number;
+  dexterity?: number;
+  total: number;
+  spiedAt: number;
+  source?: 'manual' | 'tornstats' | 'faction';
+}
+
+export interface CombatSimulation {
+  winProbability: number; // 0..100
+  expectedTurns: number;
+  expectedRespect: number;
+  energyRoi: number; // respect per 25 energy hit
+  verdict: 'Dominant' | 'Favored' | 'Even' | 'Risky' | 'Outmatched';
+  edgeNotes: string[];
+}
+
+export interface TargetActivitySample {
+  timestamp: number;
+  state: string;
+  lastActionStatus: 'Online' | 'Idle' | 'Offline';
+}
+
+export interface FilterPreset {
+  id: string;
+  name: string;
+  filters: Partial<FilterOptions>;
+  isChainSaversOnly?: boolean;
+  createdAt: number;
+}
+
+export interface WarRoom {
+  roomCode: string;
+  factionId: number;
+  factionName: string;
+  createdByUid: string;
+  createdByName: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface WarClaim {
+  targetId: number;
+  targetName: string;
+  roomCode: string;
+  claimedByUid: string;
+  claimedByName: string;
+  note?: string;
+  claimedAt?: unknown;
+  expiresAt: number;
+}
+
+export interface MarketSpreadDeal {
+  itemId: number;
+  itemName: string;
+  countryCode: string;
+  countryName: string;
+  countryFlag: string;
+  abroadCost: number;
+  abroadStock: number;
+  marketValue: number;
+  lowestBazaarPrice: number | null;
+  lowestItemMarketPrice: number | null;
+  bestSellPrice: number;
+  bestVenue: 'Bazaar (0% fee)' | 'Item Market (5% fee)' | 'Market Value';
+  netSellPrice: number;
+  netProfitPerUnit: number;
+  roiPct: number;
+  bazaarListingsCount: number;
+}
+
 export interface UserBackupData {
   version: number;
   timestamp: number;
@@ -391,4 +465,8 @@ export interface UserBackupData {
   favoriteRoutes?: FavoriteFlightRoute[];
   hospWatchIds?: number[];
   warMode?: boolean;
+  spyReports?: Record<number, SpyReport>;
+  filterPresets?: FilterPreset[];
+  joinedWarRoomCode?: string;
 }
+

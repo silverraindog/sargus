@@ -14,7 +14,7 @@
     },
     "UserBackup": {
       "title": "UserBackup",
-      "description": "Synced user snapshot containing saved hits, tags, notes, history, alerts, watched factions, flight ledger, and route presets",
+      "description": "Synced user snapshot containing saved hits, tags, notes, history, alerts, spy overrides, presets, watched factions, and flight ledger",
       "type": "object",
       "properties": {
         "version": { "type": "number" },
@@ -30,9 +30,43 @@
         "favoriteRoutes": { "type": "array" },
         "hospWatchIds": { "type": "array" },
         "warMode": { "type": "boolean" },
+        "spyReports": { "type": "object" },
+        "filterPresets": { "type": "array" },
+        "joinedWarRoomCode": { "type": "string", "maxLength": 32 },
         "updatedAt": { "type": "number" }
       },
       "required": ["version", "timestamp"]
+    },
+    "WarRoom": {
+      "title": "WarRoom",
+      "description": "Collaborative Faction War Room keyed by invite room code",
+      "type": "object",
+      "properties": {
+        "roomCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "factionId": { "type": "number" },
+        "factionName": { "type": "string", "maxLength": 120 },
+        "createdByUid": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "number" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["roomCode", "factionId", "factionName", "createdByUid", "createdByName"]
+    },
+    "WarClaim": {
+      "title": "WarClaim",
+      "description": "Live target claim inside a shared War Room preventing duplicate hits",
+      "type": "object",
+      "properties": {
+        "targetId": { "type": "number" },
+        "targetName": { "type": "string", "maxLength": 80 },
+        "roomCode": { "type": "string", "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "claimedByUid": { "type": "string", "maxLength": 128 },
+        "claimedByName": { "type": "string", "maxLength": 80 },
+        "note": { "type": "string", "maxLength": 160 },
+        "claimedAt": { "type": "number" },
+        "expiresAt": { "type": "number" }
+      },
+      "required": ["targetId", "targetName", "roomCode", "claimedByUid", "claimedByName", "expiresAt"]
     }
   },
   "firestore": {
@@ -43,6 +77,14 @@
     "/users/{ownerUid}/backups/{backupId}": {
       "schema": { "$ref": "#/entities/UserBackup" },
       "description": "Synced backup snapshots accessible only to the owning user"
+    },
+    "/war_rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/WarRoom" },
+      "description": "Shared Faction War Room accessible by exact room code to signed-in users"
+    },
+    "/war_rooms/{roomCode}/claims/{claimId}": {
+      "schema": { "$ref": "#/entities/WarClaim" },
+      "description": "Live target claims inside a shared War Room"
     }
   }
 }

@@ -1,10 +1,33 @@
-import React, { useState } from 'react';
-import { X, Swords, ExternalLink, Bookmark, Clock, Shield, Award, Calculator, Check, Copy, MapPin, Globe } from 'lucide-react';
-import { InactiveTarget } from '../types/torn';
+import React, { useState, useEffect } from 'react';
+import {
+  X,
+  Swords,
+  ExternalLink,
+  Bookmark,
+  Calculator,
+  Check,
+  Copy,
+  Eye,
+  Activity,
+  Trash2,
+  ShieldCheck,
+} from 'lucide-react';
+import {
+  BattleStats,
+  InactiveTarget,
+  SpyReport,
+  TargetActivitySample,
+} from '../types/torn';
 import { formatStatNumber, getDifficultyBadgeStyle, getCountryFlag } from '../utils/ffscouter';
+import { simulateCombatOdds, summarizeActivityWindow } from '../utils/combatScouting';
 
 interface TargetDetailModalProps {
   target: InactiveTarget | null;
+  playerStats?: BattleStats | null;
+  spyReport?: SpyReport;
+  activitySamples?: TargetActivitySample[];
+  onSaveSpyReport?: (report: SpyReport) => void;
+  onRemoveSpyReport?: (playerId: number) => void;
   onClose: () => void;
   onToggleBookmark: (targetId: number) => void;
   onSaveNotes: (targetId: number, notes: string) => void;
@@ -13,19 +36,34 @@ interface TargetDetailModalProps {
 
 export const TargetDetailModal: React.FC<TargetDetailModalProps> = ({
   target,
+  playerStats = null,
+  spyReport,
+  activitySamples = [],
+  onSaveSpyReport,
+  onRemoveSpyReport,
   onClose,
   onToggleBookmark,
   onSaveNotes,
   onSaveTag,
 }) => {
-  if (!target) return null;
-
-  const [notes, setNotes] = useState(target.notes || '');
+  const [notes, setNotes] = useState(target?.notes || '');
   const [copied, setCopied] = useState(false);
+  const [spyTotalInput, setSpyTotalInput] = useState(spyReport ? String(spyReport.total) : '');
+  const [spySaved, setSpySaved] = useState(false);
+
+  useEffect(() => {
+    setNotes(target?.notes || '');
+    setSpyTotalInput(spyReport ? String(spyReport.total) : '');
+    setSpySaved(false);
+  }, [target?.player_id, target?.notes, spyReport]);
+
+  if (!target) return null;
 
   const diffStyle = getDifficultyBadgeStyle(target.ffScouter.difficulty);
   const ps = target.personalstats || {};
   const bd = target.ffScouter.breakdown;
+  const sim = simulateCombatOdds(playerStats, target, spyReport);
+  const activitySummary = summarizeActivityWindow(activitySamples);
 
   const country = target.country || 'Torn';
   const flag = getCountryFlag(country);
@@ -44,26 +82,53 @@ export const TargetDetailModal: React.FC<TargetDetailModalProps> = ({
     onSaveNotes(target.player_id, val);
   };
 
+  const handleSaveInlineSpy = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveSpyReport) return;
+    const total = parseInt(spyTotalInput.replace(/,/g, '').trim(), 10);
+    if (!total || isNaN(total) || total <= 0) return;
+    onSaveSpyReport({
+      playerId: target.player_id,
+      total,
+      spiedAt: Date.now(),
+      source: 'manual',
+    });
+    setSpySaved(true);
+    setTimeout(() => setSpySaved(false), 2500);
+  };
+
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 shadow-2xl text-slate-100 relative my-8">
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto"
+      onClick={onClose}
+    >
+      <div
+        className="bg-slate-900 border border-slate-800 rounded-2xl max-w-2xl w-full p-6 shadow-2xl text-slate-100 relative my-8"
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Close Button */}
         <button
           onClick={onClose}
           className="absolute top-4 right-4 text-slate-400 hover:text-white transition-colors"
+          aria-label="Close modal"
         >
           <X className="w-5 h-5" />
         </button>
 
         {/* Header */}
-        <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-800">
+        <div className="flex items-start justify-between gap-4 pb-4 border-b border-slate-800 pr-8">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center font-extrabold text-amber-400 text-lg shrink-0">
               {target.level}
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-xl font-bold text-white">{target.name}</h2>
+                {spyReport && (
+                  <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 inline-flex items-center gap-1">
+                    <Eye className="w-3 h-3" /> SPIED
+                  </span>
+                )}
                 <a
                   href={target.profileUrl}
                   target="_blank"
@@ -140,15 +205,20 @@ export const TargetDetailModal: React.FC<TargetDetailModalProps> = ({
           </div>
         </div>
 
-        {/* FFScouter Summary Banner */}
-        <div className="mb-5 p-4 rounded-xl bg-slate-950/90 border border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-4">
+        {/* FFScouter / Spy Summary Banner */}
+        <div className="mb-4 p-4 rounded-xl bg-slate-950/90 border border-slate-800 grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
-            <span className="text-[10px] text-slate-400 font-mono uppercase block">FFSCOUTER EST. STATS</span>
+            <span className="text-[10px] text-slate-400 font-mono uppercase block">
+              {spyReport ? 'VERIFIED SPIED STATS' : 'FFSCOUTER EST. STATS'}
+            </span>
             <span className="text-xl font-extrabold text-emerald-400 font-mono">
-              ~{formatStatNumber(target.ffScouter.estimatedTotalStats)}
+              {spyReport ? '' : '~'}
+              {formatStatNumber(target.ffScouter.estimatedTotalStats)}
             </span>
             <span className="text-xs text-slate-500 block font-mono">
-              Range: {formatStatNumber(target.ffScouter.minEstStats)} - {formatStatNumber(target.ffScouter.maxEstStats)}
+              {spyReport
+                ? `Spied ${new Date(spyReport.spiedAt).toLocaleDateString()}`
+                : `Range: ${formatStatNumber(target.ffScouter.minEstStats)} - ${formatStatNumber(target.ffScouter.maxEstStats)}`}
             </span>
           </div>
 
@@ -173,8 +243,105 @@ export const TargetDetailModal: React.FC<TargetDetailModalProps> = ({
           </div>
         </div>
 
+        {/* Combat Win Odds Simulator & Activity Window Tracker */}
+        <div className="mb-4 grid grid-cols-1 sm:grid-cols-2 gap-3 font-mono text-xs">
+          <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-slate-300 uppercase flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                Combat Win Simulator
+              </span>
+              <span
+                className={`text-sm font-extrabold ${
+                  sim.winProbability >= 75
+                    ? 'text-emerald-400'
+                    : sim.winProbability >= 48
+                    ? 'text-amber-300'
+                    : 'text-rose-400'
+                }`}
+              >
+                {sim.winProbability}% ({sim.verdict})
+              </span>
+            </div>
+            <div className="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div
+                className={`h-full rounded-full ${
+                  sim.winProbability >= 75
+                    ? 'bg-emerald-500'
+                    : sim.winProbability >= 48
+                    ? 'bg-amber-400'
+                    : 'bg-rose-500'
+                }`}
+                style={{ width: `${sim.winProbability}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-slate-400">
+              <span>Est. {sim.expectedTurns} turns</span>
+              <span>Respect: {sim.expectedRespect.toFixed(2)}</span>
+              <span>ROI: {sim.energyRoi.toFixed(1)}/100E</span>
+            </div>
+            <div className="text-[10px] text-slate-400 leading-relaxed">
+              {sim.edgeNotes.join(' · ')}
+            </div>
+          </div>
+
+          <div className="bg-slate-950/80 border border-slate-800 rounded-xl p-3.5 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-slate-300 uppercase flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-sky-400" />
+                Activity Window
+              </span>
+              <span className="px-2 py-0.5 rounded text-[10px] bg-sky-500/15 text-sky-300 border border-sky-500/30 font-bold">
+                {activitySummary.windowLabel}
+              </span>
+            </div>
+            <div className="text-[11px] text-slate-300">{activitySummary.bestHitNote}</div>
+            <div className="text-[10px] text-slate-500">
+              {activitySummary.totalSamples} status sample{activitySummary.totalSamples === 1 ? '' : 's'} recorded in session.
+            </div>
+          </div>
+        </div>
+
+        {/* Inline Spy Stat Override Editor */}
+        {onSaveSpyReport && (
+          <form
+            onSubmit={handleSaveInlineSpy}
+            className="mb-4 bg-slate-950/70 border border-indigo-500/30 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 font-mono text-xs"
+          >
+            <div className="flex items-center gap-2 text-indigo-300 font-bold">
+              <Eye className="w-3.5 h-3.5" />
+              <span>Spy Stat Override:</span>
+            </div>
+            <div className="flex items-center gap-2 flex-1 min-w-[200px] justify-end">
+              <input
+                type="text"
+                value={spyTotalInput}
+                onChange={(e) => setSpyTotalInput(e.target.value)}
+                placeholder="Exact total battle stats (e.g. 245000)"
+                className="w-full max-w-[230px] px-2.5 py-1 bg-slate-900 border border-slate-700 rounded-lg text-white placeholder:text-slate-600 focus:outline-none focus:border-indigo-500"
+              />
+              <button
+                type="submit"
+                className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer shrink-0"
+              >
+                {spySaved ? 'Saved ✓' : 'Apply'}
+              </button>
+              {spyReport && onRemoveSpyReport && (
+                <button
+                  type="button"
+                  onClick={() => onRemoveSpyReport(target.player_id)}
+                  className="p-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 border border-rose-800 text-rose-300 cursor-pointer"
+                  title="Remove spy override"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </form>
+        )}
+
         {/* FFScouter Calculation Breakdown */}
-        <div className="mb-5">
+        <div className="mb-4">
           <h3 className="text-xs font-mono font-bold text-slate-300 uppercase tracking-wider mb-2 flex items-center gap-1.5">
             <Calculator className="w-4 h-4 text-red-400" /> FFScouter Battle Stat Breakdown Formula
           </h3>
@@ -196,7 +363,9 @@ export const TargetDetailModal: React.FC<TargetDetailModalProps> = ({
               <span className="text-slate-200 font-bold">+{formatStatNumber(bd.workingStatsBoost)}</span>
             </div>
             <div className="flex items-center justify-between border-t border-slate-800/80 pt-1.5">
-              <span className="text-slate-300 font-bold">Total Estimated Stats:</span>
+              <span className="text-slate-300 font-bold">
+                {spyReport ? 'Active Stat Basis (Spied):' : 'Total Estimated Stats:'}
+              </span>
               <span className="text-emerald-400 font-extrabold">{formatStatNumber(target.ffScouter.estimatedTotalStats)} BS</span>
             </div>
           </div>
@@ -269,3 +438,4 @@ export const TargetDetailModal: React.FC<TargetDetailModalProps> = ({
     </div>
   );
 };
+

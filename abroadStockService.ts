@@ -70,16 +70,33 @@ interface TornItemCatalogEntry {
 }
 
 const YATA_EXPORT_URL = 'https://yata.yt/api/v1/travel/export/';
-const POLL_INTERVAL_MS = 5 * 60 * 1000; // Poll YATA every 5 minutes
+const PROMBOT_EXPORT_URL = 'https://api.prombot.co.uk/api/travel';
+const POLL_INTERVAL_MS = 5 * 60 * 1000; // Poll live stock every 5 minutes
 const MARKET_CACHE_TTL_MS = 30 * 60 * 1000; // Refresh Torn market prices every 30 minutes
 const HOURS_TO_KEEP = 168; // 7 days * 24 hours
 const MAX_RESTOCK_EVENTS = 25;
 
+type TravelExportPayload = {
+  stocks?: Record<
+    string,
+    {
+      update?: number;
+      stocks?: Array<{ id: number; name: string; quantity: number; cost: number }>;
+    }
+  >;
+};
+
+const STOCK_PROVIDERS: Array<{ name: string; url: string; timeoutMs: number }> = [
+  { name: 'YATA Live Foreign Stock Export', url: YATA_EXPORT_URL, timeoutMs: 8000 },
+  { name: 'Prometheus (Prombot) Live Foreign Stock', url: PROMBOT_EXPORT_URL, timeoutMs: 12000 },
+];
+
 let dbPath = '';
 let dbCache: StoredAbroadDb | null = null;
 let pollTimer: NodeJS.Timeout | null = null;
-let isPolling = false;
+let inFlightPoll: Promise<{ ok: boolean; error?: string }> | null = null;
 let lastPollError: string | null = null;
+let lastActiveSource = 'YATA Live Foreign Stock Export';
 let nextPollAt = 0;
 
 let marketCatalog: Record<number, TornItemCatalogEntry> = {};
@@ -229,38 +246,63 @@ function pruneOldHours(hours: Record<string, StoredHourBucket>, nowMs: number) {
   }
 }
 
+async function fetchForeignStockFromProviders(): Promise<{
+  payload: TravelExportPayload;
+  sourceName: string;
+}> {
+  const failures: string[] = [];
+
+  for (const provider of STOCK_PROVIDERS) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), provider.timeoutMs);
+
+    try {
+      const res = await fetch(provider.url, {
+        signal: controller.signal,
+        headers: {
+          'User-Agent': 'SargusScouter/2.5 (+https://torn.com)',
+          Accept: 'application/json',
+        },
+      });
+
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+
+      const payload = (await res.json()) as TravelExportPayload;
+      if (!payload?.stocks || typeof payload.stocks !== 'object') {
+        throw new Error('Unexpected travel export response format');
+      }
+
+      return { payload, sourceName: provider.name };
+    } catch (err: any) {
+      const reason =
+        err?.name === 'AbortError'
+          ? `timed out after ${Math.round(provider.timeoutMs / 1000)}s`
+          : err?.message || 'request failed';
+      failures.push(`${provider.name}: ${reason}`);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  throw new Error(failures.join(' | ') || 'All abroad stock providers failed');
+}
+
 export async function pollYataAbroadStock(force = false): Promise<{ ok: boolean; error?: string }> {
-  if (isPolling) return { ok: true };
+  if (inFlightPoll) return inFlightPoll;
+
   const db = loadDb();
   if (!force && db.lastPolledAt && Date.now() - db.lastPolledAt < 60 * 1000) {
     return { ok: true };
   }
 
-  isPolling = true;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12000);
-
-  try {
-    const res = await fetch(YATA_EXPORT_URL, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'SargusScouter/2.5 (+https://torn.com)',
-        Accept: 'application/json',
-      },
-    });
-    clearTimeout(timeout);
-
-    if (!res.ok) {
-      throw new Error(`YATA API returned HTTP ${res.status}`);
-    }
-
-    const payload = (await res.json()) as {
-      stocks?: Record<string, { update?: number; stocks?: Array<{ id: number; name: string; quantity: number; cost: number }> }>;
-    };
-
-    if (!payload?.stocks || typeof payload.stocks !== 'object') {
-      throw new Error('Unexpected YATA travel export response format');
-    }
+  inFlightPoll = (async () => {
+    try {
+      const { payload, sourceName } = await fetchForeignStockFromProviders();
+      if (!payload?.stocks || typeof payload.stocks !== 'object') {
+        throw new Error('Unexpected travel export response format');
+      }
 
     const nowMs = Date.now();
     const hourKey = getHourKey(nowMs);
@@ -368,25 +410,28 @@ export async function pollYataAbroadStock(force = false): Promise<{ ok: boolean;
       }
     }
 
-    if (!db.recordingStartedAt) {
-      db.recordingStartedAt = nowMs;
-    }
-    db.lastPolledAt = nowMs;
-    nextPollAt = nowMs + POLL_INTERVAL_MS;
-    lastPollError = null;
-    saveDb(db);
+      if (!db.recordingStartedAt) {
+        db.recordingStartedAt = nowMs;
+      }
+      db.lastPolledAt = nowMs;
+      nextPollAt = nowMs + POLL_INTERVAL_MS;
+      lastPollError = null;
+      lastActiveSource = sourceName;
+      saveDb(db);
 
-    console.log(`[AbroadStock] Synced ${updatedCount} live items across ${Object.keys(COUNTRY_META).length} countries from YATA.`);
-    return { ok: true };
-  } catch (err: any) {
-    clearTimeout(timeout);
-    lastPollError = err?.name === 'AbortError' ? 'YATA API request timed out' : err?.message || 'Failed to sync YATA foreign stock';
-    console.warn('[AbroadStock] Poll error:', lastPollError);
-    nextPollAt = Date.now() + 60 * 1000;
-    return { ok: false, error: lastPollError ?? undefined };
-  } finally {
-    isPolling = false;
-  }
+      console.log(`[AbroadStock] Synced ${updatedCount} live items across ${Object.keys(COUNTRY_META).length} countries from ${sourceName}.`);
+      return { ok: true };
+    } catch (err: any) {
+      lastPollError = err?.message || 'Failed to sync foreign stock feeds';
+      console.warn('[AbroadStock] Poll error:', lastPollError);
+      nextPollAt = Date.now() + 60 * 1000;
+      return { ok: false, error: lastPollError ?? undefined };
+    } finally {
+      inFlightPoll = null;
+    }
+  })();
+
+  return inFlightPoll;
 }
 
 export async function refreshTornMarketPrices(apiKey?: string): Promise<void> {
@@ -594,7 +639,7 @@ export function buildAbroadStockResponse() {
     countries,
     categories,
     meta: {
-      source: 'YATA Live Foreign Stock Export',
+      source: lastActiveSource,
       lastPolledAt: db.lastPolledAt,
       nextPollAt: nextPollAt || db.lastPolledAt + POLL_INTERVAL_MS,
       pollIntervalSec: Math.round(POLL_INTERVAL_MS / 1000),

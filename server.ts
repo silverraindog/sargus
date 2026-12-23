@@ -1358,6 +1358,148 @@ app.get(['/api/torn/abroad-stock', '/api/abroad-stock'], async (req, res) => {
     return res.status(500).json({ error: err?.message || 'Failed to load abroad stock data' });
   }
 });
+
+// Live Torn Bazaar & Item Market Spread Checker for Abroad Trading
+const MARKET_SPREAD_CACHE_TTL_MS = 90 * 1000;
+const marketSpreadCache = new Map<string, { data: any; timestamp: number }>();
+
+app.get('/api/torn/market-spread', async (req, res) => {
+  try {
+    const apiKey = (req.query.key as string) || (req.headers['x-torn-key'] as string) || crawlerApiKey;
+    if (!apiKey) {
+      return res.status(400).json({ error: 'Torn API key required to query live Bazaar & Item Market listings.' });
+    }
+
+    const force = req.query.force === '1' || req.query.force === 'true';
+    const rawItemIds = typeof req.query.itemIds === 'string'
+      ? req.query.itemIds
+          .split(',')
+          .map((s) => parseInt(s.trim(), 10))
+          .filter((n) => !isNaN(n) && n > 0)
+          .slice(0, 12)
+      : [];
+
+    let stockSnapshot = buildAbroadStockResponse();
+    if (stockSnapshot.items.length === 0) {
+      await pollYataAbroadStock(true);
+      stockSnapshot = buildAbroadStockResponse();
+    }
+
+    // Choose candidate abroad items: explicit itemIds if given, otherwise top profitable/in-stock abroad items
+    const candidateItems = (() => {
+      if (rawItemIds.length > 0) {
+        const wanted = new Set(rawItemIds);
+        return stockSnapshot.items
+          .filter((i) => wanted.has(i.itemId))
+          .slice(0, 12);
+      }
+      const inStock = stockSnapshot.items
+        .filter((i) => i.currentStock > 0 && i.cost > 0)
+        .sort((a, b) => (b.profit ?? (b.marketPrice ?? 0) - b.cost) - (a.profit ?? (a.marketPrice ?? 0) - a.cost));
+      const seenItemIds = new Set<number>();
+      const picked: typeof inStock = [];
+      for (const item of inStock) {
+        if (seenItemIds.has(item.itemId)) continue;
+        seenItemIds.add(item.itemId);
+        picked.push(item);
+        if (picked.length >= 10) break;
+      }
+      if (picked.length === 0) {
+        return stockSnapshot.items.slice(0, 8);
+      }
+      return picked;
+    })();
+
+    const cacheKey = candidateItems.map((c) => `${c.countryCode}:${c.itemId}`).join(',');
+    const cached = !force ? marketSpreadCache.get(cacheKey) : undefined;
+    if (cached && Date.now() - cached.timestamp < MARKET_SPREAD_CACHE_TTL_MS) {
+      return res.json(cached.data);
+    }
+
+    const deals: any[] = [];
+    // Fetch in small batches of 3 to respect Torn API rate limits cleanly
+    for (let i = 0; i < candidateItems.length; i += 3) {
+      const batch = candidateItems.slice(i, i + 3);
+      const batchResults = await Promise.all(
+        batch.map(async (item) => {
+          const r = await fetchTornApi<any>(
+            `https://api.torn.com/market/${item.itemId}?selections=bazaar,itemmarket&key=${encodeURIComponent(apiKey)}`,
+            { timeoutMs: 8000 }
+          );
+
+          const bazaarList = r.ok && Array.isArray(r.data?.bazaar) ? r.data.bazaar : [];
+          const marketList = r.ok && Array.isArray(r.data?.itemmarket) ? r.data.itemmarket : [];
+
+          const lowestBazaarPrice = bazaarList.length > 0
+            ? bazaarList.reduce((min: number, row: any) => (row.cost > 0 && row.cost < min ? row.cost : min), Number.MAX_SAFE_INTEGER)
+            : null;
+          const lowestItemMarketPrice = marketList.length > 0
+            ? marketList.reduce((min: number, row: any) => (row.cost > 0 && row.cost < min ? row.cost : min), Number.MAX_SAFE_INTEGER)
+            : null;
+
+          const safeBazaar = lowestBazaarPrice !== null && lowestBazaarPrice < Number.MAX_SAFE_INTEGER ? lowestBazaarPrice : null;
+          const safeMarket = lowestItemMarketPrice !== null && lowestItemMarketPrice < Number.MAX_SAFE_INTEGER ? lowestItemMarketPrice : null;
+          const fallbackMv = item.marketPrice || item.cost;
+
+          // Bazaar has 0% seller fee; modern Torn Item Market charges 5% tax
+          const bazaarNet = safeBazaar !== null ? safeBazaar : -Infinity;
+          const marketNet = safeMarket !== null ? Math.round(safeMarket * 0.95) : -Infinity;
+
+          let bestVenue: 'Bazaar (0% fee)' | 'Item Market (5% fee)' | 'Market Value' = 'Market Value';
+          let bestSellPrice = fallbackMv;
+          let netSellPrice = fallbackMv;
+
+          if (bazaarNet >= marketNet && safeBazaar !== null) {
+            bestVenue = 'Bazaar (0% fee)';
+            bestSellPrice = safeBazaar;
+            netSellPrice = safeBazaar;
+          } else if (safeMarket !== null) {
+            bestVenue = 'Item Market (5% fee)';
+            bestSellPrice = safeMarket;
+            netSellPrice = Math.round(safeMarket * 0.95);
+          }
+
+          const netProfitPerUnit = netSellPrice - item.cost;
+          const roiPct = item.cost > 0 ? Number(((netProfitPerUnit / item.cost) * 100).toFixed(1)) : 0;
+
+          return {
+            itemId: item.itemId,
+            itemName: item.name,
+            countryCode: item.countryCode,
+            countryName: item.country,
+            countryFlag: item.countryFlag,
+            abroadCost: item.cost,
+            abroadStock: item.currentStock,
+            marketValue: item.marketPrice || 0,
+            lowestBazaarPrice: safeBazaar,
+            lowestItemMarketPrice: safeMarket,
+            bestSellPrice,
+            bestVenue,
+            netSellPrice,
+            netProfitPerUnit,
+            roiPct,
+            bazaarListingsCount: bazaarList.length,
+          };
+        })
+      );
+      deals.push(...batchResults);
+    }
+
+    deals.sort((a, b) => b.netProfitPerUnit - a.netProfitPerUnit);
+
+    const responsePayload = {
+      ok: true,
+      updatedAt: Date.now(),
+      deals,
+    };
+    marketSpreadCache.set(cacheKey, { data: responsePayload, timestamp: Date.now() });
+    return res.json(responsePayload);
+  } catch (err: any) {
+    console.error('[MarketSpread] Endpoint error:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to check live bazaar/item market spreads' });
+  }
+});
+
   // Ensure any unmatched API route returns JSON instead of falling through to Vite SPA HTML
   app.all('/api/*', (req, res) => {
     return res.status(404).json({ error: `API route not found: ${req.method} ${req.path}` });

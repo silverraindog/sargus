@@ -19,7 +19,9 @@ import {
   AbroadAlertRule,
   AttackHistoryItem,
   FavoriteFlightRoute,
+  FilterPreset,
   FlightLogEntry,
+  SpyReport,
   UserBackupData,
   WatchedFaction,
 } from '../types/torn';
@@ -41,6 +43,9 @@ interface BackupModalProps {
   favoriteRoutes?: FavoriteFlightRoute[];
   hospWatchIds?: number[];
   warMode?: boolean;
+  spyReports?: Record<number, SpyReport>;
+  filterPresets?: FilterPreset[];
+  joinedWarRoomCode?: string;
   cloudSyncState?: 'off' | 'syncing' | 'synced' | 'error';
   lastCloudSyncAt?: number | null;
   onRestoreBackup: (backup: UserBackupData) => void;
@@ -60,6 +65,9 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   favoriteRoutes = [],
   hospWatchIds = [],
   warMode = false,
+  spyReports = {},
+  filterPresets = [],
+  joinedWarRoomCode = '',
   cloudSyncState = 'off',
   lastCloudSyncAt = null,
   onRestoreBackup,
@@ -94,6 +102,9 @@ export const BackupModal: React.FC<BackupModalProps> = ({
     favoriteRoutes,
     hospWatchIds,
     warMode,
+    spyReports,
+    filterPresets,
+    joinedWarRoomCode,
   };
 
   const handleGoogleLogin = async () => {
